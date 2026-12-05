@@ -88,6 +88,18 @@ impl CommandConfig {
             }
         }
     }
+
+    /// The program then its arguments [`to_command`](Self::to_command)
+    /// runs, the platform shell first for a [`Shell`](Self::Shell) line.
+    pub fn argv(&self) -> Vec<String> {
+        match self {
+            Self::Shell(line) => {
+                let (program, flag) = shell_program();
+                vec![program.to_owned(), flag.to_owned(), line.clone()]
+            }
+            Self::Argv { program, args } => iter::once(program).chain(args).cloned().collect(),
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for CommandConfig {
@@ -180,11 +192,7 @@ impl Serialize for Timeout {
 /// [`CommandConfig::to_command`]; exposed so callers writing the shell
 /// command line themselves can match the same semantics.
 pub fn shell(line: &str) -> Command {
-    let (program, flag) = if cfg!(windows) {
-        ("cmd", "/C")
-    } else {
-        ("/bin/sh", "-c")
-    };
+    let (program, flag) = shell_program();
 
     let mut cmd = Command::new(program);
     cmd.arg(flag).arg(line);
@@ -229,15 +237,21 @@ pub fn serialize<S: Serializer>(cmd: &Command, serializer: S) -> Result<S::Ok, S
 /// [`shell`] produces on the current platform (`/bin/sh -c <line>` on
 /// Unix, `cmd /C <line>` on Windows).
 fn shell_line<'a>(program: &str, args: &'a [String]) -> Option<&'a str> {
-    let (shell_program, shell_flag) = if cfg!(windows) {
-        ("cmd", "/C")
-    } else {
-        ("/bin/sh", "-c")
-    };
+    let (shell_program, shell_flag) = shell_program();
 
     match args {
         [flag, line] if program == shell_program && flag.as_str() == shell_flag => Some(line),
         _ => None,
+    }
+}
+
+/// The platform shell and the flag making it run a line: `/bin/sh -c`
+/// on Unix, `cmd /C` on Windows.
+fn shell_program() -> (&'static str, &'static str) {
+    if cfg!(windows) {
+        ("cmd", "/C")
+    } else {
+        ("/bin/sh", "-c")
     }
 }
 
@@ -433,5 +447,21 @@ mod tests {
             err.message().starts_with("Invalid duration \"6mo\""),
             "{err}"
         );
+    }
+
+    #[test]
+    fn argv_is_what_the_command_runs() {
+        for config in [
+            CommandConfig::Shell(String::from("pass show 'work mail' | head -1")),
+            CommandConfig::Argv {
+                program: String::from("pass"),
+                args: vec![String::from("show"), String::from("work mail")],
+            },
+        ] {
+            let (program, args) = parts(&config.to_command());
+            let mut expected = vec![program];
+            expected.extend(args);
+            assert_eq!(config.argv(), expected, "{config}");
+        }
     }
 }

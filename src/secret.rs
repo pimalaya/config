@@ -188,6 +188,18 @@ impl SecretResolver {
 
         Ok(resolved)
     }
+
+    /// The value of `command`, if this resolver already spawned it or was
+    /// handed it.
+    pub fn get(&self, command: &CommandConfig) -> Option<SecretString> {
+        self.resolved.get(command).cloned()
+    }
+
+    /// Keeps `value` as the value of `command`, resolved elsewhere, so
+    /// that no field naming it spawns it again.
+    pub fn insert(&mut self, command: CommandConfig, value: SecretString) {
+        self.resolved.insert(command, value);
+    }
 }
 
 /// Serializes a [`SecretString`] by exposing its inner value.
@@ -514,5 +526,17 @@ mod tests {
             panic!("no literal read");
         };
         assert_eq!(raw.expose_secret(), "FAKE4242");
+    }
+
+    #[test]
+    fn a_value_handed_to_the_resolver_spawns_nothing() {
+        let command = CommandConfig::Shell(String::from("exit 1"));
+        let mut resolver = SecretResolver::new();
+        assert!(resolver.get(&command).is_none());
+
+        resolver.insert(command.clone(), "FAKE4242".into());
+        let resolved = resolver.resolve(Secret::Command(command.clone())).unwrap();
+        assert_eq!(resolved.expose_secret(), "FAKE4242");
+        assert_eq!(resolver.get(&command).unwrap().expose_secret(), "FAKE4242");
     }
 }
