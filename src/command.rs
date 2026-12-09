@@ -1,15 +1,8 @@
-//! A command as a configuration writes it, and the serde adapter for
-//! [`std::process::Command`].
+//! A command as a configuration writes it.
 //!
-//! [`CommandConfig`] is the configured shape, kept as written: it is
-//! what a field holding a command should store, being comparable,
-//! hashable and cheap to clone, none of which a built
-//! [`std::process::Command`] is. It becomes one through
-//! [`CommandConfig::to_command`], at the moment something runs it.
-//!
-//! The adapter (`#[serde(with = "pimalaya_config::command")]` on a field
-//! of type [`std::process::Command`]) serves a caller that wants the
-//! runnable form directly, having nothing to compare or clone.
+//! [`CommandConfig`] is the configured shape, kept as written: comparable,
+//! ordered, hashable and cheap to clone. [`CommandConfig::argv`] is what
+//! runs it, through io-free's `ProcessExec` or a process the caller builds.
 //!
 //! Two TOML shapes are accepted:
 //!
@@ -27,18 +20,15 @@
 //! consumer's, through `#[serde(alias = "cmd")]`.
 //!
 //! Empty inputs (empty string, blank string, empty array) are
-//! deserialization errors.
+//! deserialization errors. A command is written back in the shape it was
+//! read as.
 //!
 //! A hook command may run under a [`Timeout`], a key of its own read
 //! beside `command`, which the caller enforces.
-//!
-//! Serialization mirrors the two shapes. A [`CommandConfig`] writes back
-//! the shape it was read as, having kept it. The [`std::process::Command`]
-//! adapter has no such memory and recovers it: a command built through
-//! [`shell`] is written as its bare command line, and any other as the
-//! program + args sequence.
 
-use std::{fmt, iter, process::Command, time::Duration};
+use core::{fmt, iter, time::Duration};
+
+use alloc::{borrow::ToOwned, string::String, vec, vec::Vec};
 
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
@@ -59,10 +49,9 @@ use crate::duration;
 /// Treating one as the other means guessing what a configuration meant,
 /// and a caller keyed on this, resolving a credential by command, is the
 /// last place to guess.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum CommandConfig {
-    /// A shell command line, run through the platform shell (see
-    /// [`shell`]).
+    /// A shell command line, run through the platform shell.
     Shell(String),
     /// A program and its arguments, run with no shell in between.
     Argv {
@@ -76,21 +65,9 @@ pub enum CommandConfig {
 }
 
 impl CommandConfig {
-    /// Builds the runnable command, which is where the platform shell
-    /// enters for a [`Shell`](Self::Shell) line.
-    pub fn to_command(&self) -> Command {
-        match self {
-            Self::Shell(line) => shell(line),
-            Self::Argv { program, args } => {
-                let mut cmd = Command::new(program);
-                cmd.args(args);
-                cmd
-            }
-        }
-    }
-
-    /// The program then its arguments [`to_command`](Self::to_command)
-    /// runs, the platform shell first for a [`Shell`](Self::Shell) line.
+    /// The program then its arguments, the platform shell and its flag
+    /// first for a [`Shell`](Self::Shell) line: `/bin/sh -c <line>` on
+    /// Unix, `cmd /C <line>` on Windows.
     pub fn argv(&self) -> Vec<String> {
         match self {
             Self::Shell(line) => {
@@ -187,64 +164,6 @@ impl Serialize for Timeout {
     }
 }
 
-/// Builds a [`Command`] that runs `line` through the platform shell:
-/// `/bin/sh -c <line>` on Unix, `cmd /C <line>` on Windows. Used by
-/// [`CommandConfig::to_command`]; exposed so callers writing the shell
-/// command line themselves can match the same semantics.
-pub fn shell(line: &str) -> Command {
-    let (program, flag) = shell_program();
-
-    let mut cmd = Command::new(program);
-    cmd.arg(flag).arg(line);
-    cmd
-}
-
-/// Deserializes a [`Command`] from a shell line string or a
-/// program-plus-arguments list. See the module docs for the accepted
-/// TOML shapes.
-pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Command, D::Error> {
-    CommandConfig::deserialize(deserializer).map(|config| config.to_command())
-}
-
-/// Serializes a [`Command`] back to the shape it came from: a bare
-/// command line for shell-form commands (see [`shell`]), a
-/// program-plus-arguments sequence otherwise.
-pub fn serialize<S: Serializer>(cmd: &Command, serializer: S) -> Result<S::Ok, S::Error> {
-    let program = cmd.get_program().to_string_lossy();
-    let args: Vec<String> = cmd
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-
-    // A command produced by `shell` round-trips as its bare command
-    // line: the deserializer wraps it back through the platform shell on
-    // load, so emit the string form rather than the verbose sequence.
-    if let Some(line) = shell_line(&program, &args) {
-        return serializer.serialize_str(line);
-    }
-
-    let mut seq = serializer.serialize_seq(Some(args.len() + 1))?;
-    seq.serialize_element(&program)?;
-
-    for arg in &args {
-        seq.serialize_element(arg)?;
-    }
-
-    seq.end()
-}
-
-/// Returns the bare command line when `program`/`args` are exactly what
-/// [`shell`] produces on the current platform (`/bin/sh -c <line>` on
-/// Unix, `cmd /C <line>` on Windows).
-fn shell_line<'a>(program: &str, args: &'a [String]) -> Option<&'a str> {
-    let (shell_program, shell_flag) = shell_program();
-
-    match args {
-        [flag, line] if program == shell_program && flag.as_str() == shell_flag => Some(line),
-        _ => None,
-    }
-}
-
 /// The platform shell and the flag making it run a line: `/bin/sh -c`
 /// on Unix, `cmd /C` on Windows.
 fn shell_program() -> (&'static str, &'static str) {
@@ -294,94 +213,16 @@ impl<'de> Visitor<'de> for CommandVisitor {
 
 #[cfg(test)]
 mod tests {
-    use std::{process::Command, time::Duration};
+    use core::time::Duration;
 
-    use serde::de::value::{Error, SeqDeserializer, StringDeserializer};
+    use alloc::{format, string::String, vec, vec::Vec};
+
+    use serde::{Deserialize, Serialize};
 
     use crate::command::{CommandConfig, Timeout};
 
-    fn de_str(s: &str) -> Result<Command, Error> {
-        let d = StringDeserializer::<Error>::new(s.to_owned());
-        super::deserialize(d)
-    }
-
-    fn de_seq<'a, I: IntoIterator<Item = &'a str>>(items: I) -> Result<Command, Error> {
-        let owned: Vec<String> = items.into_iter().map(String::from).collect();
-        let d = SeqDeserializer::<_, Error>::new(owned.into_iter());
-        super::deserialize(d)
-    }
-
-    fn parts(cmd: &Command) -> (String, Vec<String>) {
-        (
-            cmd.get_program().to_string_lossy().into_owned(),
-            cmd.get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect(),
-        )
-    }
-
-    #[test]
-    fn deserialize_string_wraps_in_platform_shell() {
-        let cmd = de_str("pass show foo | tail -1").unwrap();
-        let expected = super::shell("pass show foo | tail -1");
-        assert_eq!(parts(&cmd), parts(&expected));
-    }
-
-    #[test]
-    fn deserialize_empty_or_blank_string() {
-        assert_eq!(
-            de_str("").unwrap_err().to_string(),
-            "command cannot be empty"
-        );
-        assert_eq!(
-            de_str("   \n\t").unwrap_err().to_string(),
-            "command cannot be empty"
-        );
-    }
-
-    #[test]
-    fn deserialize_seq() {
-        let cmd = de_seq(["pass", "show", "foo"]).unwrap();
-        let (prog, args) = parts(&cmd);
-        assert_eq!(prog, "pass");
-        assert_eq!(args, vec!["show", "foo"]);
-    }
-
-    #[test]
-    fn deserialize_empty_seq() {
-        let v: [&str; 0] = [];
-        assert_eq!(
-            de_seq(v).unwrap_err().to_string(),
-            "command cannot be empty"
-        );
-    }
-
-    #[derive(serde::Serialize)]
+    #[derive(Debug, Deserialize, Serialize)]
     struct Wrap {
-        #[serde(serialize_with = "super::serialize")]
-        cmd: Command,
-    }
-
-    #[test]
-    fn serialize_shell_command_as_string() {
-        let out = toml::to_string(&Wrap {
-            cmd: super::shell("pass show foo"),
-        })
-        .unwrap();
-        assert_eq!(out.trim(), r#"cmd = "pass show foo""#);
-    }
-
-    #[test]
-    fn serialize_seq_command_as_sequence() {
-        let out = toml::to_string(&Wrap {
-            cmd: de_seq(["pass", "show", "foo"]).unwrap(),
-        })
-        .unwrap();
-        assert_eq!(out.trim(), r#"cmd = ["pass", "show", "foo"]"#);
-    }
-
-    #[derive(serde::Deserialize, serde::Serialize)]
-    struct WrapConfig {
         cmd: CommandConfig,
     }
 
@@ -391,8 +232,16 @@ mod tests {
             r#"cmd = "pass show foo""#,
             r#"cmd = ["pass", "show", "foo"]"#,
         ] {
-            let parsed: WrapConfig = toml::from_str(written).unwrap();
+            let parsed: Wrap = toml::from_str(written).unwrap();
             assert_eq!(toml::to_string(&parsed).unwrap().trim(), written);
+        }
+    }
+
+    #[test]
+    fn an_empty_command_is_refused() {
+        for written in [r#"cmd = """#, "cmd = \"  \\t \"", "cmd = []"] {
+            let err = toml::from_str::<Wrap>(written).unwrap_err();
+            assert_eq!(err.message(), "command cannot be empty", "{written}");
         }
     }
 
@@ -406,10 +255,25 @@ mod tests {
         };
 
         assert_ne!(shell, argv);
-        assert_eq!(parts(&shell.to_command()), parts(&argv.to_command()));
+        assert_eq!(shell.argv(), argv.argv());
     }
 
-    #[derive(Debug, serde::Deserialize, serde::Serialize)]
+    #[cfg(unix)]
+    #[test]
+    fn argv_is_the_program_then_its_arguments() {
+        let shell = CommandConfig::Shell(String::from("pass show 'work mail' | head -1"));
+        let expected = ["/bin/sh", "-c", "pass show 'work mail' | head -1"];
+        assert_eq!(shell.argv(), expected.map(String::from).to_vec());
+
+        let argv = CommandConfig::Argv {
+            program: String::from("pass"),
+            args: vec![String::from("show"), String::from("work mail")],
+        };
+        let expected: Vec<String> = ["pass", "show", "work mail"].map(String::from).to_vec();
+        assert_eq!(argv.argv(), expected);
+    }
+
+    #[derive(Debug, Deserialize, Serialize)]
     #[serde(deny_unknown_fields)]
     struct Hook {
         command: Option<CommandConfig>,
@@ -450,18 +314,18 @@ mod tests {
     }
 
     #[test]
-    fn argv_is_what_the_command_runs() {
-        for config in [
-            CommandConfig::Shell(String::from("pass show 'work mail' | head -1")),
-            CommandConfig::Argv {
-                program: String::from("pass"),
-                args: vec![String::from("show"), String::from("work mail")],
-            },
-        ] {
-            let (program, args) = parts(&config.to_command());
-            let mut expected = vec![program];
-            expected.extend(args);
-            assert_eq!(config.argv(), expected, "{config}");
-        }
+    fn a_command_is_shown_as_a_user_would_type_it() {
+        let argv = CommandConfig::Argv {
+            program: String::from("sh"),
+            args: vec![
+                String::from("-c"),
+                String::from("echo \"it's locked\" >&2; exit 1"),
+            ],
+        };
+
+        assert_eq!(
+            format!("{argv}"),
+            "sh -c 'echo \"it'\\''s locked\" >&2; exit 1'"
+        );
     }
 }

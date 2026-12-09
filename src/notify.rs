@@ -1,10 +1,9 @@
-//! Serde adapter for [`notify_rust::Notification`].
+//! Desktop notifications a configuration holds.
 //!
-//! Use via `#[serde(with = "pimalaya_config::notify")]` on a field (or
-//! enum-variant payload) of type [`Notification`].
-//!
-//! One TOML shape is accepted, a table carrying the two fields every
-//! notification daemon renders:
+//! [`Notification`] reads from a table carrying the two fields every
+//! notification daemon renders, and is sent through io-free's
+//! `NotifySend` ([`Notification::send`]), whichever host the application
+//! answers it with:
 //!
 //! ```toml
 //! notify = { summary = "Comodoro", body = "Work started!" }
@@ -14,130 +13,96 @@
 //! without one has nothing to show. The body is optional and defaults
 //! to empty. Serialization mirrors the shape, and omits an empty body.
 //!
-//! ```rust,no_run
-//! use pimalaya_config::notify::Notification;
-//! use serde::Deserialize;
-//!
-//! #[derive(Deserialize)]
-//! struct Hook {
-//!     #[serde(with = "pimalaya_config::notify")]
-//!     notify: Notification,
-//! }
-//!
-//! let hook: Hook = toml::from_str(r#"notify = { summary = "Hi", body = "There" }"#).unwrap();
-//! hook.notify.show().unwrap();
-//! ```
-//!
-//! What comes out is a ready-to-show notification, exactly as
-//! [`command`](crate::command) yields a ready-to-run process: this
-//! crate builds it and never shows it, leaving the daemon call, and the
-//! decision of when to make it, to the caller.
-//!
 //! A notification holding variables is a [`NotificationTemplate`], read
-//! from the same table as a plain struct field. It expands the shell's
-//! syntax (`$name`, `${name}`, `${name:-default}`, `$$`), so a hook's
-//! notification and its command spell a variable alike; which variables
-//! exist stays the caller's business, answered by the lookup it renders
-//! with. Pimalaya products name them in camelCase, as their `--json`
-//! keys (guideline cli-008).
-//!
-//! ## What the `notify` feature decides
-//!
-//! The module is always compiled, so a consumer names [`Notification`]
-//! and shows one whatever the build, with no `#[cfg]` of its own. What
-//! the feature decides is whether anything is behind them: without it,
-//! [`Notification`] holds nothing, reading one from a configuration
-//! fails, and showing one fails the same way, all of them naming the
-//! cargo feature to rebuild with.
+//! from the same table. It expands the shell's syntax (`$name`, `${name}`,
+//! `${name:-default}`, `$$`), so a hook's notification and its command
+//! spell a variable alike; which variables exist stays the caller's
+//! business, answered by the lookup it renders with. Pimalaya products
+//! name them in camelCase, as their `--json` keys (guideline cli-008).
 
-use std::{error, fmt};
+use core::{error::Error, fmt};
 
-#[cfg(not(feature = "notify"))]
-use serde::ser::Error as _;
+use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
+
+use io_free::{
+    io::Io,
+    notify::{NotifySend, NotifySendError},
+    vocab::Yields,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
-/// A desktop notification, as notify-rust holds it.
-#[cfg(feature = "notify")]
-pub type Notification = notify_rust::Notification;
+/// Whether the platform's notification daemon reads Pango markup, as the
+/// XDG specification lets it, in the body and, through its format, in the
+/// summary.
+const MARKUP: bool = cfg!(all(unix, not(target_os = "macos")));
 
-/// The notification a build without the `notify` cargo feature cannot
-/// have.
-///
-/// It carries nothing, since nothing can be done with it: reading one
-/// from a configuration fails, and so does showing one.
-#[cfg(not(feature = "notify"))]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Notification;
+/// Why a template cannot be built, checked or rendered.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NotificationTemplateError {
+    /// The summary is blank, leaving the notification nothing to show.
+    EmptySummary,
+    /// A variable the caller does not know.
+    UnknownVariable(String),
+    /// A `${...}` form other than `${name}` and `${name:-default}`.
+    InvalidVariable(String),
+}
 
-#[cfg(not(feature = "notify"))]
+impl fmt::Display for NotificationTemplateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptySummary => write!(f, "Notification summary is empty"),
+            Self::UnknownVariable(name) => write!(f, "Unknown notification variable `{name}`"),
+            Self::InvalidVariable(form) => write!(
+                f,
+                "Invalid notification variable `{form}`, expected `$name`, `${{name}}` or `${{name:-default}}`"
+            ),
+        }
+    }
+}
+
+impl Error for NotificationTemplateError {}
+
+/// A desktop notification: its summary over its body.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Notification {
+    /// The one-line summary, the notification's title.
+    pub summary: String,
+    /// The text under it, empty for none.
+    pub body: String,
+}
+
 impl Notification {
-    /// Reports that this build has no notification backend, where
-    /// notify-rust's own `show` would reach the daemon.
-    pub fn show(&self) -> Result<(), &'static str> {
-        Err(MISSING_FEATURE)
+    /// Sends the notification through `NotifySend`.
+    pub async fn send<V>(self, io: Io<V>) -> Result<(), NotifySendError>
+    where
+        V: Yields<NotifySend>,
+    {
+        io.notify_send(self.summary, self.body).await
     }
 }
 
-/// What every path says when the `notify` cargo feature is missing.
-#[cfg(not(feature = "notify"))]
-const MISSING_FEATURE: &str = "Missing `notify` cargo feature";
+/// Reads a summary, not blank, and a body; refuses any other key.
+impl<'de> Deserialize<'de> for Notification {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let NotificationFields { summary, body } = NotificationFields::deserialize(deserializer)?;
 
-/// Deserializes a [`Notification`] from a summary and a body. See the
-/// module docs for the accepted TOML shape.
-#[cfg(feature = "notify")]
-pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Notification, D::Error> {
-    let fields = NotificationFields::deserialize(deserializer)?;
+        if summary.trim().is_empty() {
+            return Err(D::Error::custom("notification summary is empty"));
+        }
 
-    if fields.summary.trim().is_empty() {
-        return Err(D::Error::custom("notification summary is empty"));
+        Ok(Self { summary, body })
     }
-
-    // NOTE: the type is non-exhaustive, so it is built through its
-    // setters rather than from a literal.
-    let mut notification = Notification::new();
-    notification.summary(&fields.summary).body(&fields.body);
-
-    Ok(notification)
 }
 
-/// Refuses the notification, this build having no backend to show it
-/// with.
-#[cfg(not(feature = "notify"))]
-pub fn deserialize<'de, D: Deserializer<'de>>(_: D) -> Result<Notification, D::Error> {
-    Err(D::Error::custom(MISSING_FEATURE))
-}
-
-/// Serializes a [`Notification`] back to the shape it came from,
-/// dropping an empty body.
-#[cfg(feature = "notify")]
-pub fn serialize<S: Serializer>(
-    notification: &Notification,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    NotificationFields {
-        summary: notification.summary.clone(),
-        body: notification.body.clone(),
+/// Writes the summary, and the body when there is one.
+impl Serialize for Notification {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        NotificationFields {
+            summary: self.summary.clone(),
+            body: self.body.clone(),
+        }
+        .serialize(serializer)
     }
-    .serialize(serializer)
-}
-
-/// Refuses to write a notification this build could never have read.
-#[cfg(not(feature = "notify"))]
-pub fn serialize<S: Serializer>(_: &Notification, _: S) -> Result<S::Ok, S::Error> {
-    Err(S::Error::custom(MISSING_FEATURE))
-}
-
-/// The fields a configuration writes, which is the portable subset of
-/// what a notification carries: everything else is either
-/// platform-specific (the hints) or better left to the caller (the
-/// appname, taken from the running binary).
-#[cfg(feature = "notify")]
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-struct NotificationFields {
-    summary: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    body: String,
 }
 
 /// A notification whose summary and body hold variables, read from the
@@ -210,7 +175,6 @@ impl NotificationTemplate {
     ///
     /// A value, never the template's own text, loses its control
     /// characters and, where the daemon reads markup, has it escaped.
-    #[cfg(feature = "notify")]
     pub fn render(
         &self,
         mut lookup: impl FnMut(&str) -> Option<String>,
@@ -218,38 +182,18 @@ impl NotificationTemplate {
         let summary = expand(&self.summary, &mut lookup)?;
         let body = expand(&self.body, &mut lookup)?;
 
-        let mut notification = Notification::new();
-        notification.summary(&summary).body(&body);
-
-        Ok(notification)
-    }
-
-    /// Refuses to render, this build having no backend to show the
-    /// notification with.
-    #[cfg(not(feature = "notify"))]
-    pub fn render(
-        &self,
-        _: impl FnMut(&str) -> Option<String>,
-    ) -> Result<Notification, NotificationTemplateError> {
-        Err(NotificationTemplateError::MissingFeature)
+        Ok(Notification { summary, body })
     }
 }
 
 impl<'de> Deserialize<'de> for NotificationTemplate {
-    #[cfg(feature = "notify")]
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let fields = NotificationFields::deserialize(deserializer)?;
         Self::new(fields.summary, fields.body).map_err(D::Error::custom)
     }
-
-    #[cfg(not(feature = "notify"))]
-    fn deserialize<D: Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
-        Err(D::Error::custom(MISSING_FEATURE))
-    }
 }
 
 impl Serialize for NotificationTemplate {
-    #[cfg(feature = "notify")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         NotificationFields {
             summary: self.summary.clone(),
@@ -257,46 +201,20 @@ impl Serialize for NotificationTemplate {
         }
         .serialize(serializer)
     }
-
-    #[cfg(not(feature = "notify"))]
-    fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
-        Err(S::Error::custom(MISSING_FEATURE))
-    }
 }
 
-/// Why a template cannot be built, checked or rendered.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum NotificationTemplateError {
-    /// The summary is blank, leaving the notification nothing to show.
-    EmptySummary,
-    /// A variable the caller does not know.
-    UnknownVariable(String),
-    /// A `${...}` form other than `${name}` and `${name:-default}`.
-    InvalidVariable(String),
-    /// This build has no `notify` cargo feature.
-    MissingFeature,
+/// The fields a configuration writes, which is the portable subset of
+/// what a notification carries: everything else is either
+/// platform-specific (the hints) or better left to the host (the appname).
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct NotificationFields {
+    summary: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    body: String,
 }
-
-impl fmt::Display for NotificationTemplateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptySummary => write!(f, "Notification summary is empty"),
-            Self::UnknownVariable(name) => write!(f, "Unknown notification variable `{name}`"),
-            Self::InvalidVariable(form) => write!(
-                f,
-                "Invalid notification variable `{form}`, expected `$name`, `${{name}}` or `${{name:-default}}`"
-            ),
-            Self::MissingFeature => write!(f, "Missing `notify` cargo feature"),
-        }
-    }
-}
-
-impl error::Error for NotificationTemplateError {}
 
 /// A piece of a template: text kept as it is, or a variable.
-// NOTE: only rendering reads the text and the default, and a build
-// without the `notify` feature renders nothing.
-#[cfg_attr(not(feature = "notify"), allow(dead_code))]
 enum Segment<'a> {
     Text(&'a str),
     Var {
@@ -384,7 +302,6 @@ fn name_len(text: &str) -> usize {
 }
 
 /// Expands the variables of `text` through `lookup`.
-#[cfg(feature = "notify")]
 fn expand(
     text: &str,
     lookup: &mut impl FnMut(&str) -> Option<String>,
@@ -410,16 +327,9 @@ fn expand(
     Ok(out)
 }
 
-/// Whether the platform's notification daemon reads Pango markup, as the
-/// XDG specification lets it, in the body and, through its format, in the
-/// summary.
-#[cfg(feature = "notify")]
-const MARKUP: bool = cfg!(all(unix, not(target_os = "macos")));
-
 /// Appends a value a lookup answered, escaped where the daemon reads
 /// markup, a line break or a tab read as a space, and other control and
 /// bidirectional override characters dropped.
-#[cfg(feature = "notify")]
 fn push_value(out: &mut String, value: &str) {
     for c in value.chars() {
         match c {
@@ -436,10 +346,10 @@ fn push_value(out: &mut String, value: &str) {
     }
 }
 
-// NOTE: the shapes under test are TOML ones, so the tests need the
-// crate the `toml` feature pulls to write them.
-#[cfg(all(test, feature = "toml"))]
+#[cfg(test)]
 mod tests {
+    use alloc::{format, string::String};
+
     use serde::{Deserialize, Serialize};
 
     use crate::notify::{Notification, NotificationTemplate, NotificationTemplateError};
@@ -451,92 +361,49 @@ mod tests {
 
     #[derive(Debug, Deserialize, Serialize)]
     struct Hook {
-        #[serde(with = "crate::notify")]
         notify: Notification,
     }
 
-    #[cfg(feature = "notify")]
     #[test]
     fn a_summary_and_a_body_round_trip() {
-        let hook: Hook =
-            toml::from_str(r#"notify = { summary = "Comodoro", body = "Work started!" }"#)
-                .expect("deserialize the notification");
+        let written = r#"notify = { summary = "Comodoro", body = "Work started!" }"#;
+        let hook: Hook = toml::from_str(written).unwrap();
 
         assert_eq!(hook.notify.summary, "Comodoro");
         assert_eq!(hook.notify.body, "Work started!");
 
-        let toml = toml::to_string(&hook).expect("serialize the notification");
-        let hook: Hook = toml::from_str(&toml).expect("deserialize it back");
-
-        assert_eq!(hook.notify.summary, "Comodoro");
-        assert_eq!(hook.notify.body, "Work started!");
+        let toml = toml::to_string(&hook).unwrap();
+        let back: Hook = toml::from_str(&toml).unwrap();
+        assert_eq!(back.notify, hook.notify);
     }
 
-    #[cfg(feature = "notify")]
     #[test]
     fn a_body_is_optional_and_never_written_empty() {
-        let hook: Hook = toml::from_str(r#"notify = { summary = "Comodoro" }"#)
-            .expect("deserialize the notification");
+        let hook: Hook = toml::from_str(r#"notify = { summary = "Comodoro" }"#).unwrap();
 
         assert_eq!(hook.notify.summary, "Comodoro");
         assert!(hook.notify.body.is_empty());
-
-        let toml = toml::to_string(&hook).expect("serialize the notification");
-
-        assert!(!toml.contains("body"));
+        assert!(!toml::to_string(&hook).unwrap().contains("body"));
     }
 
-    #[cfg(feature = "notify")]
     #[test]
     fn a_notification_with_nothing_to_show_is_refused() {
-        // A blank summary renders as an empty notification bubble, which
-        // is a configuration mistake rather than an intent.
-        assert!(toml::from_str::<Hook>(r#"notify = { summary = "" }"#).is_err());
-        assert!(toml::from_str::<Hook>(r#"notify = { summary = "  " }"#).is_err());
-        assert!(toml::from_str::<Hook>(r#"notify = { body = "orphan" }"#).is_err());
-
-        // A typo is caught rather than silently dropped.
-        assert!(toml::from_str::<Hook>(r#"notify = { summary = "s", tittle = "t" }"#).is_err());
+        for written in [
+            r#"notify = { summary = "" }"#,
+            r#"notify = { summary = "  " }"#,
+            r#"notify = { body = "orphan" }"#,
+            r#"notify = { summary = "s", tittle = "t" }"#,
+        ] {
+            assert!(toml::from_str::<Hook>(written).is_err(), "{written}");
+        }
     }
 
-    #[cfg(not(feature = "notify"))]
-    #[test]
-    fn a_build_without_the_feature_names_the_missing_one() {
-        const MESSAGE: &str = "Missing `notify` cargo feature";
-
-        let err = toml::from_str::<Hook>(r#"notify = { summary = "Comodoro" }"#)
-            .expect_err("a notification cannot be read without a backend");
-
-        assert!(err.to_string().contains(MESSAGE), "{err}");
-        assert_eq!(Notification.show().unwrap_err(), MESSAGE);
-    }
-
-    #[cfg(not(feature = "notify"))]
-    #[test]
-    fn a_template_without_the_feature_names_the_missing_one() {
-        let err = toml::from_str::<TemplateHook>(r#"notify = { summary = "$id" }"#)
-            .expect_err("a template cannot be read without a backend");
-
-        assert!(
-            err.to_string().contains("Missing `notify` cargo feature"),
-            "{err}"
-        );
-
-        let template = NotificationTemplate::new("$id", "").expect("build the template");
-
-        assert_eq!(
-            template.render(|_| Some(String::new())).unwrap_err(),
-            NotificationTemplateError::MissingFeature
-        );
-    }
-
-    #[cfg(feature = "notify")]
     #[test]
     fn a_template_renders_values_and_defaults() {
         let hook: TemplateHook = toml::from_str(
             r#"notify = { summary = "New mail from $senderName", body = "${subject:-no subject} (${id})" }"#,
         )
-        .expect("deserialize the template");
+        .unwrap();
 
         let lookup = |subject: &'static str| {
             move |name: &str| match name {
@@ -547,18 +414,17 @@ mod tests {
             }
         };
 
-        let notification = hook.notify.render(lookup("")).expect("render");
+        let notification = hook.notify.render(lookup("")).unwrap();
         assert_eq!(notification.summary, "New mail from Alice");
         assert_eq!(notification.body, "no subject (42)");
 
-        let notification = hook.notify.render(lookup("Hi")).expect("render");
+        let notification = hook.notify.render(lookup("Hi")).unwrap();
         assert_eq!(notification.body, "Hi (42)");
     }
 
-    #[cfg(feature = "notify")]
     #[test]
     fn a_template_refuses_a_name_its_lookup_does_not_know() {
-        let template = NotificationTemplate::new("$sendr", "").expect("build the template");
+        let template = NotificationTemplate::new("$sendr", "").unwrap();
 
         assert_eq!(
             template.render(|_| None).unwrap_err(),
@@ -566,18 +432,15 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "notify")]
     #[test]
     fn a_dollar_is_written_by_two_or_before_no_name() {
-        let template =
-            NotificationTemplate::new("Pay $$5, $5 or $", "$$id").expect("build the template");
-        let notification = template.render(|_| None).expect("render");
+        let template = NotificationTemplate::new("Pay $$5, $5 or $", "$$id").unwrap();
+        let notification = template.render(|_| None).unwrap();
 
         assert_eq!(notification.summary, "Pay $5, $5 or $");
         assert_eq!(notification.body, "$id");
     }
 
-    #[cfg(feature = "notify")]
     #[test]
     fn a_malformed_variable_is_refused_when_read() {
         for (form, named) in [
@@ -588,22 +451,20 @@ mod tests {
             ("x ${id", "${id"),
         ] {
             let toml = format!("notify = {{ summary = \"s\", body = \"{form}\" }}");
-            let err = toml::from_str::<TemplateHook>(&toml).expect_err(form);
+            let err = toml::from_str::<TemplateHook>(&toml).unwrap_err();
 
             assert!(
-                err.to_string().contains(&format!("`{named}`")),
+                err.message().contains(&format!("`{named}`")),
                 "{form}: {err}"
             );
         }
     }
 
-    #[cfg(feature = "notify")]
     #[test]
     fn a_template_round_trips_and_refuses_a_blank_summary() {
-        let hook: TemplateHook =
-            toml::from_str(r#"notify = { summary = "${id:-none}" }"#).expect("deserialize");
-        let toml = toml::to_string(&hook).expect("serialize");
-        let back: TemplateHook = toml::from_str(&toml).expect("deserialize it back");
+        let hook: TemplateHook = toml::from_str(r#"notify = { summary = "${id:-none}" }"#).unwrap();
+        let toml = toml::to_string(&hook).unwrap();
+        let back: TemplateHook = toml::from_str(&toml).unwrap();
 
         assert_eq!(back.notify, hook.notify);
         assert!(!toml.contains("body"));
@@ -612,8 +473,7 @@ mod tests {
 
     #[test]
     fn a_check_names_the_first_undeclared_variable() {
-        let template = NotificationTemplate::new("$id in ${collection:-?}", "${mailbox}")
-            .expect("build the template");
+        let template = NotificationTemplate::new("$id in ${collection:-?}", "${mailbox}").unwrap();
 
         assert_eq!(
             template.check(|name| ["id", "collection"].contains(&name)),
@@ -627,11 +487,11 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "notify", unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_value_is_escaped_and_the_template_kept() {
-        let template = NotificationTemplate::new("<b>$sender</b> & co", "${subject:-<i>none</i>}")
-            .expect("build the template");
+        let template =
+            NotificationTemplate::new("<b>$sender</b> & co", "${subject:-<i>none</i>}").unwrap();
 
         let lookup = |subject: &'static str| {
             move |name: &str| match name {
@@ -641,7 +501,7 @@ mod tests {
             }
         };
 
-        let notification = template.render(lookup("")).expect("render");
+        let notification = template.render(lookup("")).unwrap();
         assert_eq!(
             notification.summary,
             "<b>Al &amp; &quot;Bo&quot; &lt;a@b.c&gt; &apos;x&apos;</b> & co"
@@ -649,22 +509,18 @@ mod tests {
         assert_eq!(notification.body, "<i>none</i>");
 
         let link = "<a href=\"https://example.org\">Open invoice</a>";
-        let notification = template.render(lookup(link)).expect("render");
+        let notification = template.render(lookup(link)).unwrap();
         assert_eq!(
             notification.body,
             "&lt;a href=&quot;https://example.org&quot;&gt;Open invoice&lt;/a&gt;"
         );
     }
 
-    #[cfg(feature = "notify")]
     #[test]
     fn a_value_loses_its_control_characters() {
-        let template = NotificationTemplate::new("[$subject]\tx", "line\n$subject")
-            .expect("build the template");
+        let template = NotificationTemplate::new("[$subject]\tx", "line\n$subject").unwrap();
         let subject = "a\nb\r\tc\u{1b}[31md\u{7f}e\u{202e}f\u{2066}g";
-        let notification = template
-            .render(|_| Some(String::from(subject)))
-            .expect("render");
+        let notification = template.render(|_| Some(String::from(subject))).unwrap();
 
         assert_eq!(notification.summary, "[a b  c[31mdefg]\tx");
         assert_eq!(notification.body, "line\na b  c[31mdefg");

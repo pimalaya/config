@@ -10,6 +10,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Added to the toml spec the keys of the TLS table every binary repeats: `tls.provider`, `tls.rustls.crypto`, `tls.cert`, `tls.client.cert`, `tls.client.key`, the account's `tls` inherited field by field by each `<backend>.tls`, an unknown key refused by serde alone.
 
+- Added `command::CommandConfig::argv`, the program then its arguments a command runs, the platform shell and its flag first for a shell line.
+
+- Added `toml::load`, the loader as an io-free coroutine.
+
+  It yields `EnvGet` for the default locations and the variables a marked field names, `FsPathCanonicalize` for which layers exist and which name one file, and `FsFileRead` for the layers; merging and parsing are pure. It fails with `toml::LoadError`, `LoadError::Missing` holding the `ConfigMissingError`.
+
+- Added the `shell` module: `shell::expand` over a lookup, and the deserializers `shell::expanded` and `shell::expanded_opt` for any field built from a `String` (a `PathBuf` included), which the loader expands from the environment it reads. Read any other way, or under `flatten`, an untagged or an internally tagged enum, a value stays as written.
+
+- Added `secret::Secret::resolve` and `secret::SecretResolver::resolve`, coroutines running a secret command through `ProcessExec`, and `SecretResolver::get` and `SecretResolver::insert`: a resolver filled before any session answers every worker without I/O.
+
+- Added `notify::Notification::send`, a coroutine sending the notification through `NotifySend`.
+
+- Added the `net` cargo feature and module: the `ProxyConfig` and `TlsConfig` tables (`TlsConfig::inherit`), and their projection onto io-free-hosts' net view: `From<&TlsConfig> for Tls`, `ProxyConfig::to_net_proxy`, `net::profile_view`.
+
+### Changed
+
+- **BREAKING**: Changed the crate to `no_std` with `alloc`, `std` coming only with the `net` feature, through io-free-hosts.
+
+- **BREAKING**: Changed `toml::TomlConfig` to the project's name, sample URL and accounts: `load`, `from_paths`, `from_paths_or_default`, `from_default_paths`, `target_path`, `default_path`, `default_paths` and `valid_default_paths` are replaced by `toml::load`, and `take_account` stays.
+
+  `ConfigMissingError::path` is a `String`. `AccountError` keeps its variants and messages.
+
+- **BREAKING**: Changed the default paths to come from the environment through `EnvGet`: `$XDG_CONFIG_HOME` when absolute, else `~/.config` (`~/Library/Application Support` on macOS, `%APPDATA%` on Windows), the home being `HOME` (`USERPROFILE` on Windows).
+
+- **BREAKING**: Changed `secret::SecretError` to a struct holding the `command` and the `reason`: a command that cannot start reports the host's reason, one ended by a signal "{program} ended by a signal". The command's input is the host's decision.
+
+- **BREAKING**: Changed `secret::SecretResolver::resolve` to take the secret by reference, and `SecretResolver::get` to take a `Secret`, a literal answering itself.
+
+- **BREAKING**: Changed `notify::Notification` to the crate's own `{ summary, body }`, a plain field type: no `#[serde(with = "pimalaya_config::notify")]`. `NotificationTemplate::render` always renders.
+
+- Changed the `duration` and `command` modules to build in every feature set.
+
+### Removed
+
+- **BREAKING**: Removed `toml::shell_expanded_string`, `toml::shell_expanded_path` and `toml::opt_shell_expanded_path`, replaced by `shell::expanded` and `shell::expanded_opt`.
+
+- **BREAKING**: Removed `toml::Removed`, the `removed_key!` macro and the filtering of removed keys out of an unknown key's error: unknown and removed keys are refused through serde's `deny_unknown_fields` alone.
+
+- **BREAKING**: Removed `Secret::get` and `secret::de`.
+
+- **BREAKING**: Removed `command::shell`, `CommandConfig::to_command` and the `std::process::Command` serde adapter: a caller builds its process from `CommandConfig::argv`.
+
+- **BREAKING**: Removed the `notify::deserialize` and `notify::serialize` adapter, `NotificationTemplateError::MissingFeature`, and notify-rust: the application's notify module shows the notification.
+
+- **BREAKING**: Removed the `secret`, `notify` and `vendored` cargo features, and the anyhow, dirs, shellexpand, thiserror and notify-rust dependencies.
+
 ## [0.6.0] - 2026-11-18
 
 ### Added

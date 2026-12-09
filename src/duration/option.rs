@@ -5,7 +5,7 @@
 //! serde only calls it for a present key, an absent one defaulting to
 //! `None`.
 
-use std::time::Duration;
+use core::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -33,7 +33,7 @@ struct DurationField(#[serde(with = "crate::duration")] Duration);
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use core::time::Duration;
 
     use serde::{Deserialize, Serialize};
 

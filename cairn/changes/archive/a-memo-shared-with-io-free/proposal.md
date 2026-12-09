@@ -1,7 +1,7 @@
 ---
 cairn: change
 id: a-memo-shared-with-io-free
-status: active
+status: landed
 created: 2026-12-05
 ---
 

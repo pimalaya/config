@@ -1,64 +1,49 @@
+#![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! # pimalaya-config
 //!
-//! Config utils shared by the Pimalaya command-line tools. Published
-//! for internal Pimalaya usage: the API follows the needs of its
-//! consumers (himalaya, neverest, cardamum, calendula and friends) and
-//! may change without notice.
+//! The configuration layer shared by the Pimalaya applications, I/O-free:
+//! what needs the system (reading a file, an environment variable, running
+//! a secret command, showing a notification) is a request of an
+//! [io-free](https://github.com/pimalaya/io-free) coroutine, answered by
+//! the application's catalogue (`app!`). Published for internal Pimalaya
+//! usage: the API follows the needs of its consumers and may change
+//! without notice.
 //!
 //! ## Layout
 //!
-//! The crate is deliberately std: it reads files, spawns commands and
-//! expands environment variables, so it exposes no I/O-free coroutines
-//! and the no_std conventions of the io-* family do not apply here.
-//! Each piece sits behind its own cargo feature, so a binary pulls in
-//! only what it uses.
+//! The crate is `no_std` with `alloc`. Only the `net` feature brings `std`
+//! in, through the view types of io-free-hosts.
 //!
-//! [`toml`] (`toml` feature) holds the [`TomlConfig`] loader trait:
-//! it reads and deep-merges a project's TOML configuration from
-//! explicit paths, falls back to the default locations layered over
-//! one another (the rc file overriding the platform one), tells a
-//! missing file, a [`ConfigMissingError`] naming the path looked for
-//! and the sample to start from, apart from an unreadable one, and
-//! takes the named or default account, an [`AccountError`] saying how
-//! to pick one. The module also carries the [`shell_expanded_string`]
-//! and [`shell_expanded_path`] deserializers expanding environment
-//! variables in string and path config fields, and [`Removed`], the one
-//! sentence refusing a key a release removed, which [`removed_key!`]
-//! turns into a type a field holds; the loader's unknown-key error lists
-//! no such key. [`duration`] (same feature, and `secret`) is the
-//! serde adapter for a [`std::time::Duration`] written as an integer of
-//! seconds or as a number and its unit (`"90d"`).
+//! [`toml`] (`toml` feature) loads a project's configuration:
+//! [`toml::load`] is a coroutine yielding `EnvGet` for the default
+//! locations and the shell-expanded fields, `FsPathCanonicalize` and
+//! `FsFileRead` for the layers, which it deep-merges (the rc file over the
+//! platform one) and parses purely. A missing configuration is a
+//! [`ConfigMissingError`] naming where it was looked for, and
+//! [`TomlConfig::take_account`] takes the named or default account.
 //!
-//! [`sample`] (`sample` feature, for dev-dependencies) builds the
-//! variants of a documented sample configuration a user may write, each
-//! provider section uncommented, then each option on top of it, for a
-//! test to parse them all.
+//! [`shell`] expands `$name`, `${name}`, `${name:-default}` and a leading
+//! `~`, and its deserializers mark the fields the loader expands from the
+//! environment it read.
 //!
-//! [`secret`] (`secret` feature) holds the [`Secret`] enum resolving a
-//! secret from a literal value or a shell command's standard output,
-//! lazily at the moment it is needed rather than cached, and the
-//! [`SecretResolver`] memoizing those spawns so a command named by
-//! several fields is run once. [`command`] (same feature) holds what a
-//! configured command is: a [`CommandConfig`], read from a shell line
-//! string or a program-plus-arguments list and written back as the
-//! shape it came from, which becomes a [`std::process::Command`] only
-//! when something runs it. The module doubles as the serde adapter for
-//! a field holding that runnable form directly. A command sits under the
-//! key `command`, `cmd` being its alias wherever one is read. A hook
-//! command may carry a [`Timeout`], read under `timeout` beside it, after
-//! which its caller stops it.
+//! [`secret`] reads a [`Secret`], a literal or a command printing it, and
+//! resolves it through `ProcessExec`; a [`SecretResolver`] runs each
+//! command once and, filled before any session, answers every worker
+//! without I/O. [`command`] reads a [`CommandConfig`], a shell line or a
+//! program and its arguments, and the [`Timeout`] of a hook command.
+//! [`duration`] is the serde adapter for a duration written `90` or
+//! `"90d"`.
 //!
-//! [`notify`] is its counterpart for desktop notifications, reading a
-//! [`Notification`] from a summary and a body, and a
-//! [`NotificationTemplate`] whose variables the caller fills when it
-//! shows it. It is always compiled, so a consumer names those types and
-//! shows one with no `#[cfg]` of its own: what the `notify` feature
-//! decides is whether anything is behind them. With it, the type is
-//! notify-rust's own; without it, it holds nothing, and reading,
-//! rendering or showing one fails naming the cargo feature to rebuild
-//! with.
+//! [`notify`] reads a [`Notification`] and a [`NotificationTemplate`]
+//! whose variables the caller fills, and sends one through `NotifySend`.
+//!
+//! [`net`] (`net` feature) reads the family's `proxy` and `tls` tables and
+//! projects them onto the net module's view of io-free-hosts.
+//!
+//! [`sample`] (`sample` feature, for dev-dependencies) builds the variants
+//! of a documented sample configuration, for a test to parse them all.
 //!
 //! ## Conventions
 //!
@@ -67,31 +52,31 @@
 //! [ARCHITECTURE](https://github.com/pimalaya/.github/blob/master/ARCHITECTURE.md)
 //! and
 //! [GUIDELINES](https://github.com/pimalaya/.github/blob/master/GUIDELINES.md).
-//! As a shared std toolkit crate, pimalaya-config is exempt from the
-//! strict item-name prefix: the crate name and module path already
-//! namespace its public items.
+//! As a shared toolkit crate, pimalaya-config is exempt from the strict
+//! item-name prefix: the crate name and module path already namespace its
+//! public items.
 //!
-//! [`TomlConfig`]: toml::TomlConfig
 //! [`ConfigMissingError`]: toml::ConfigMissingError
-//! [`AccountError`]: toml::AccountError
-//! [`shell_expanded_string`]: toml::shell_expanded_string
-//! [`shell_expanded_path`]: toml::shell_expanded_path
-//! [`Removed`]: toml::Removed
-//! [`CommandConfig`]: command::CommandConfig
-//! [`Timeout`]: command::Timeout
+//! [`TomlConfig::take_account`]: toml::TomlConfig::take_account
 //! [`Secret`]: secret::Secret
 //! [`SecretResolver`]: secret::SecretResolver
+//! [`CommandConfig`]: command::CommandConfig
+//! [`Timeout`]: command::Timeout
 //! [`Notification`]: notify::Notification
 //! [`NotificationTemplate`]: notify::NotificationTemplate
 
-#[cfg(feature = "secret")]
+extern crate alloc;
+#[cfg(any(test, feature = "net"))]
+extern crate std;
+
 pub mod command;
-#[cfg(any(feature = "toml", feature = "secret"))]
 pub mod duration;
+#[cfg(feature = "net")]
+pub mod net;
 pub mod notify;
 #[cfg(feature = "sample")]
 pub mod sample;
-#[cfg(feature = "secret")]
 pub mod secret;
+pub mod shell;
 #[cfg(feature = "toml")]
 pub mod toml;

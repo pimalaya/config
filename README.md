@@ -17,17 +17,19 @@ Config utils for Pimalaya
 
 ## Features
 
-- **TOML loader**: reads a project's TOML configuration from explicit paths or the default locations, deep-merging several files into one (the default ones as layers, `~/.<project>rc` on top) and telling a missing file, reported with the path looked for and the sample configuration to start from, apart from an unreadable one (requires `toml` feature).
+- **I/O-free**: `no_std` with `alloc`; reading a file or the environment, running a secret command and showing a notification are requests of [io-free](https://github.com/pimalaya/io-free) coroutines, answered by the application's catalogue (`app!`).
+- **TOML loader**: a coroutine reading a project's configuration from explicit paths or the default locations, deep-merging several files into one (the default ones as layers, `~/.<project>rc` on top) and telling a missing file, reported with the path looked for and the sample configuration to start from, apart from an unreadable one (requires `toml` feature).
 - **Account resolution**: takes the named or default account, an unknown name listing the accounts the configuration holds and a missing or ambiguous default saying how to pick one (requires `toml` feature).
-- **Removed keys**: one sentence refusing by name a key or table a release removed, pointing at MIGRATION.md, and a macro declaring the type of a field refusing one; an unknown key's error lists no removed one (requires `toml` feature).
-- **Duration deserialization**: a serde adapter reading a duration as an integer of seconds or a number and its unit (`"90d"`), for a `Duration` or an `Option<Duration>` field (requires `toml` feature).
-- **Secret resolution**: resolves a secret from a literal value or a shell command's standard output, evaluated lazily at the moment it is needed rather than cached (requires `secret` feature).
-- **Shell command deserialization**: a serde adapter reading a command as a shell line string or a program-plus-arguments list, writing either shape back unchanged, under the key `command` or its alias `cmd` (requires `secret` feature).
-- **Desktop notification deserialization**: the same adapter shape for notifications, reading a summary and a body into a ready-to-show notification, or into a template expanding the shell's variable syntax with the values the caller supplies (requires `notify` feature).
+- **Shell expansion**: `$name`, `${name}`, `${name:-default}` and a leading `~` in the fields a configuration marks, expanded by the loader from the environment it reads.
+- **Duration deserialization**: a serde adapter reading a duration as an integer of seconds or a number and its unit (`"90d"`), for a `Duration` or an `Option<Duration>` field.
+- **Secret resolution**: a secret is a literal value or a command printing it, resolved by a coroutine running the command; a resolver runs each command once, then answers every worker without I/O.
+- **Command deserialization**: a command read as a shell line string or a program-plus-arguments list, written back unchanged, under the key `command` or its alias `cmd`.
+- **Desktop notifications**: a summary and a body, or a template expanding the shell's variable syntax with the values the caller supplies, sent through the application's notify module.
+- **Network tables**: the family's `proxy` and `tls` tables and their projection onto the net module of [io-free-hosts](https://github.com/pimalaya/io-free-hosts) (requires `net` feature).
 - **Sample configuration variants**: for a test, every variant a user may write from a documented sample configuration, each provider section uncommented, then each option on top of it (requires `sample` feature, meant for dev-dependencies).
 
 > [!TIP]
-> pimalaya-config is written in [Rust](https://www.rust-lang.org/) and uses [cargo features](https://doc.rust-lang.org/cargo/reference/features.html) to gate the loader and the secret resolver. The default feature set is declared in [Cargo.toml](./Cargo.toml) or on [docs.rs](https://docs.rs/crate/pimalaya-config/latest/features).
+> pimalaya-config is written in [Rust](https://www.rust-lang.org/) and uses [cargo features](https://doc.rust-lang.org/cargo/reference/features.html) to gate the loader and the network tables. The default feature set is declared in [Cargo.toml](./Cargo.toml) or on [docs.rs](https://docs.rs/crate/pimalaya-config/latest/features).
 
 ## Usage
 

@@ -3,11 +3,11 @@ name = "pimalaya-config"
 description = "Config utils for Pimalaya"
 version = "0.6.0"
 authors = ["Clément DOUIN (soywod) <pimalaya.org@posteo.net>"]
-rust-version = "1.89"
+rust-version = "1.92"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-categories = ["config"]
-keywords = ["pimalaya", "config", "toml", "secret"]
+categories = ["config", "no-std"]
+keywords = ["pimalaya", "config", "toml", "secret", "io-free"]
 homepage = "https://pimalaya.org"
 documentation = "https://docs.rs/pimalaya-config/latest/pimalaya_config"
 repository = "https://github.com/pimalaya/config"
@@ -17,23 +17,26 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["toml", "secret", "notify"]
-notify = ["dep:notify-rust", "notify-rust/d"]
+default = ["toml"]
+net = ["dep:io-free-hosts", "serde/std"]
 sample = []
-secret = ["dep:log", "dep:secrecy", "dep:thiserror"]
-toml = ["dep:anyhow", "dep:dirs", "dep:log", "dep:shellexpand", "dep:thiserror", "dep:toml"]
-vendored = ["notify-rust?/d_vendored"]
+toml = ["dep:toml"]
 
 [dependencies]
-anyhow = { version = "1", default-features = false, features = ["std"], optional = true }
-dirs = { version = "7", default-features = false, optional = true }
-log = { version = "0.4", default-features = false, optional = true }
-notify-rust = { version = "4", default-features = false, optional = true }
-secrecy = { version = "0.10", default-features = false, features = ["serde"], optional = true }
-serde = { version = "1", default-features = false, features = ["derive", "std"] }
-shellexpand = { version = "3.1", default-features = false, features = ["base-0"], optional = true }
-thiserror = { version = "2", default-features = false, features = ["std"], optional = true }
-toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde"], optional = true }
+io-free = { version = "0.1", default-features = false }
+io-free-hosts = { version = "0.1", default-features = false, features = ["net"], optional = true }
+log = { version = "0.4", default-features = false }
+secrecy = { version = "0.10", default-features = false }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+toml = { version = "1.1", default-features = false, features = ["parse", "serde"], optional = true }
 
 [dev-dependencies]
+io-free-hosts = { version = "0.1", default-features = false, features = ["std", "fs"] }
+tempfile = "3"
 toml = { version = "1.1", default-features = false, features = ["std", "parse", "display", "serde"] }
+
+[patch.crates-io]
+io-free = { git = "https://github.com/pimalaya/io-free", branch = "master" }
+io-free-hosts = { git = "https://github.com/pimalaya/io-free-hosts", branch = "master" }
+io-http = { git = "https://github.com/pimalaya/io-http", branch = "coroutine-v2" }
+io-socks = { git = "https://github.com/pimalaya/io-socks", branch = "master" }
