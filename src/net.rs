@@ -283,7 +283,11 @@ pub fn profile_view(
     };
 
     let tls = Tls::from(tls);
-    Ok(NetProfileView { tls, proxy })
+    Ok(NetProfileView {
+        tls,
+        proxy,
+        ..NetProfileView::default()
+    })
 }
 
 #[cfg(test)]
