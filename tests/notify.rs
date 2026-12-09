@@ -86,6 +86,7 @@ fn a_rendered_template_is_sent_through_the_notify_module() {
         [NotifySendParams {
             summary: String::from("New mail from Alice"),
             body: String::from("none"),
+            sound_name: None,
         }]
     );
 }
@@ -98,10 +99,37 @@ fn no_notification_service_is_the_hosts_answer() {
     let notification = Notification {
         summary: String::from("Comodoro"),
         body: String::new(),
+        sound_name: None,
     };
 
     let err = app.run(|io| notification.send(io)).unwrap_err();
 
     assert!(matches!(err, NotifySendError::Unavailable), "{err:?}");
     assert_eq!(app.modules.notify.sent.len(), 1);
+}
+
+/// The sound an alarm asks reaches the notify module with the rest.
+#[test]
+fn a_sound_name_is_sent_with_the_notification() {
+    let desktop = notify::Desktop(true);
+    let mut app = App::new(&desktop);
+
+    let template = NotificationTemplate::new("Alarm", "$summary").unwrap();
+    let mut notification = template
+        .render(|name| (name == "summary").then(|| String::from("Standup")))
+        .unwrap();
+
+    assert_eq!(notification.sound_name, None);
+    notification.sound_name = Some(String::from("alarm-clock-elapsed"));
+
+    app.run(|io| notification.send(io)).unwrap();
+
+    assert_eq!(
+        app.modules.notify.sent,
+        [NotifySendParams {
+            summary: String::from("Alarm"),
+            body: String::from("Standup"),
+            sound_name: Some(String::from("alarm-clock-elapsed")),
+        }]
+    );
 }

@@ -67,3 +67,11 @@ The `notify` module reads desktop notifications from a configuration: `Notificat
 - **GIVEN** an application whose notify module finds no notification service
 - **WHEN** a notification is sent
 - **THEN** the send answers `Unavailable`, and nothing else fails
+
+### Requirement: A notification asks its sound
+`notify::Notification` SHALL carry `sound_name`, a name of the freedesktop sound naming specification such as `alarm-clock-elapsed`, `None` when read from a table or rendered from a template, set by the caller (an `AUDIO` alarm), and `Notification::send` SHALL pass it in `NotifySendParams` with the summary and the body. A table SHALL NOT read a sound: its keys stay `summary` and `body`.
+
+#### Scenario: An alarm asking its sound
+- **GIVEN** a rendered notification whose `sound_name` the caller set to `alarm-clock-elapsed`
+- **WHEN** it is sent
+- **THEN** the notify module gets the summary, the body and that sound name

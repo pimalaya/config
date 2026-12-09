@@ -7,7 +7,10 @@
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
-use io_free::{fs::FsError, run::Run};
+use io_free::{
+    fs::{FsError, path::FsPath},
+    run::Run,
+};
 use pimalaya_config::{
     secret::Secret,
     toml::{self, ConfigMissingError, LoadError, ParseError, TomlConfig},
@@ -58,7 +61,7 @@ mod env {
         fn serve<B: HostBuffers>(&mut self, name: String, answer: Answer<'_, V, B>) {
             let value = self.vars.0.get(&name).cloned();
             self.asked.push(name);
-            answer.reply(V::reply(value));
+            answer.reply(V::reply(Ok(value)));
         }
     }
 
@@ -166,6 +169,13 @@ impl Home {
 
 /// Loads `paths` in `vars`, with the names the loader asked.
 fn load(vars: &env::Vars, paths: &[String]) -> (Result<Config, LoadError>, Vec<String>) {
+    let paths: Vec<FsPath> = paths.iter().map(FsPath::from).collect();
+    load_exact(vars, &paths)
+}
+
+/// Loads `paths`, spelled exactly, in `vars`, with the names the loader
+/// asked.
+fn load_exact(vars: &env::Vars, paths: &[FsPath]) -> (Result<Config, LoadError>, Vec<String>) {
     let mut app = App::new(vars);
     let config = app.run(|io| toml::load::<Config, _>(io, paths));
     (config, app.modules.env.asked)
@@ -435,4 +445,34 @@ fn the_loader_is_send() {
         io_free::io::Io::new(),
         &paths,
     ));
+}
+
+/// A `-c` path that is not UTF-8 is read at its exact path, never at its
+/// lossy text, and a missing one shows lossily.
+#[cfg(unix)]
+#[test]
+fn an_explicit_path_not_utf8_is_read_exactly() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    use io_free_hosts::fs::std::fs_path_from_std;
+
+    let home = Home::new();
+    let path = home.dir.path().join(OsStr::from_bytes(b"conf\xffig.toml"));
+    fs::write(&path, "xs = [7]\n").unwrap();
+
+    let exact = fs_path_from_std(&path);
+    let (config, _) = load_exact(&home.vars(&[]), std::slice::from_ref(&exact));
+    assert_eq!(config.unwrap().xs, [7]);
+
+    let lossy = path.to_string_lossy().into_owned();
+    let (config, _) = load(&home.vars(&[]), std::slice::from_ref(&lossy));
+    assert!(matches!(config, Err(LoadError::Missing(_))), "{config:?}");
+
+    let missing = home.dir.path().join(OsStr::from_bytes(b"ty\xffpo.toml"));
+    let missing = fs_path_from_std(&missing);
+    let (config, _) = load_exact(&home.vars(&[]), std::slice::from_ref(&missing));
+    let Err(LoadError::Missing(err)) = config else {
+        panic!("{config:?}");
+    };
+    assert_eq!(err.path, home.path("ty\u{FFFD}po.toml"));
 }

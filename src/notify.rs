@@ -26,7 +26,7 @@ use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 
 use io_free::{
     io::Io,
-    notify::{NotifySend, NotifySendError},
+    notify::{NotifySend, NotifySendError, NotifySendParams},
     vocab::Yields,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
@@ -62,13 +62,19 @@ impl fmt::Display for NotificationTemplateError {
 
 impl Error for NotificationTemplateError {}
 
-/// A desktop notification: its summary over its body.
+/// A desktop notification: its summary over its body, and the sound it
+/// asks.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Notification {
     /// The one-line summary, the notification's title.
     pub summary: String,
     /// The text under it, empty for none.
     pub body: String,
+    /// The sound played with it, a name of the freedesktop sound naming
+    /// specification such as `alarm-clock-elapsed`, set by the caller (an
+    /// `AUDIO` alarm), never read from a configuration; `None` for the
+    /// service's own choice.
+    pub sound_name: Option<String>,
 }
 
 impl Notification {
@@ -77,7 +83,19 @@ impl Notification {
     where
         V: Yields<NotifySend>,
     {
-        io.notify_send(self.summary, self.body).await
+        let Self {
+            summary,
+            body,
+            sound_name,
+        } = self;
+
+        let params = NotifySendParams {
+            summary,
+            body,
+            sound_name,
+        };
+
+        io.notify_send(params).await
     }
 }
 
@@ -90,7 +108,12 @@ impl<'de> Deserialize<'de> for Notification {
             return Err(D::Error::custom("notification summary is empty"));
         }
 
-        Ok(Self { summary, body })
+        let sound_name = None;
+        Ok(Self {
+            summary,
+            body,
+            sound_name,
+        })
     }
 }
 
@@ -182,7 +205,13 @@ impl NotificationTemplate {
         let summary = expand(&self.summary, &mut lookup)?;
         let body = expand(&self.body, &mut lookup)?;
 
-        Ok(Notification { summary, body })
+        let sound_name = None;
+
+        Ok(Notification {
+            summary,
+            body,
+            sound_name,
+        })
     }
 }
 

@@ -1,8 +1,9 @@
 //! TOML configuration loading, merging and account resolution.
 //!
 //! [`load`] is the loader, a coroutine: it reads the environment for the
-//! default locations and the shell-expanded fields (`EnvGet`), tells which
-//! layers exist and which name one file (`FsPathCanonicalize`), reads them
+//! default locations and the shell-expanded fields (`EnvGet`), tells whether
+//! the first explicit path exists (`FsPathMeta`) and which default layers
+//! exist and name one file (`FsPathCanonicalize`), reads them
 //! (`FsFileRead`), deep-merges them and parses the result, purely. A
 //! missing configuration is a [`ConfigMissingError`].
 //!
@@ -25,7 +26,11 @@ use alloc::{
 use ::toml::{Value, de::Error as TomlError};
 use io_free::{
     env::EnvGet,
-    fs::{FsError, file::FsFileRead, path::FsPathCanonicalize},
+    fs::{
+        FsError,
+        file::FsFileRead,
+        path::{FsPath, FsPathCanonicalize, FsPathMeta},
+    },
     io::Io,
     vocab::Yields,
 };
@@ -294,28 +299,32 @@ pub trait TomlConfig: for<'de> Deserialize<'de> {
 /// `~/.config/<project>/config.toml`, then `~/.<project>rc`, a file named
 /// twice taken once.
 ///
+/// `paths` are read exactly as the platform spells them, a path that is not
+/// UTF-8 included (io-free-hosts' `fs_path_from_std` gives one from a std
+/// `Path`); errors show them lossily.
+///
 /// Fails with [`LoadError::Missing`] when the first explicit path does
 /// not exist, or when none is given and no default path exists. A later
 /// explicit path that cannot be read is skipped. A field marked by
 /// [`shell::expanded`](crate::shell::expanded) is expanded from the
-/// environment, each variable it names read through `EnvGet`.
-pub async fn load<T, V>(io: Io<V>, paths: &[String]) -> Result<T, LoadError>
+/// environment, each variable it names read through `EnvGet`, a value that
+/// is not valid Unicode read as unset.
+pub async fn load<T, V>(io: Io<V>, paths: &[FsPath]) -> Result<T, LoadError>
 where
     T: TomlConfig,
-    V: Yields<EnvGet> + Yields<FsFileRead> + Yields<FsPathCanonicalize>,
+    V: Yields<EnvGet> + Yields<FsFileRead> + Yields<FsPathMeta> + Yields<FsPathCanonicalize>,
 {
-    let missing = |path: &String| {
-        let path = path.clone();
+    let missing = |path: String| {
         let sample_url = T::sample_url();
         LoadError::Missing(ConfigMissingError { path, sample_url })
     };
 
     let layers = match paths.first() {
-        Some(first) => match io.path_canonicalize(first.clone()).await {
+        Some(first) => match io.path_meta(first.clone()).await {
             Ok(_) => paths.to_vec(),
-            Err(FsError::NotFound) => return Err(missing(first)),
+            Err(FsError::NotFound) => return Err(missing(first.to_string())),
             Err(source) => {
-                let path = first.clone();
+                let path = first.to_string();
                 return Err(LoadError::Read { path, source });
             }
         },
@@ -340,11 +349,11 @@ where
                 }
 
                 seen.push(canonical);
-                layers.push(path.clone());
+                layers.push(FsPath::from(path));
             }
 
             if layers.is_empty() {
-                return Err(missing(target));
+                return Err(missing(target.clone()));
             }
 
             layers
@@ -353,10 +362,11 @@ where
 
     let mut texts = Vec::with_capacity(layers.len());
 
-    for (i, path) in layers.into_iter().enumerate() {
+    for (i, layer) in layers.into_iter().enumerate() {
+        let path = layer.to_string();
         debug!("load config layer {path}");
 
-        let bytes = match io.file_read(path.clone()).await {
+        let bytes = match io.file_read(layer).await {
             Ok(bytes) => bytes,
             Err(source) if i == 0 => return Err(LoadError::Read { path, source }),
             Err(err) => {
@@ -384,7 +394,7 @@ where
         }
 
         for name in missed {
-            let value = io.env_get(name.clone()).await;
+            let value = io.env_get(name.clone()).await.ok().flatten();
             env.insert(name, value);
         }
     }
@@ -449,20 +459,24 @@ impl Document {
 }
 
 /// The default paths, lowest precedence first, whether or not they exist;
-/// the platform's first, which a first run is told about.
+/// the platform's first, which a first run is told about. A variable
+/// that is not valid Unicode reads as unset.
 async fn default_paths<V: Yields<EnvGet>>(io: Io<V>, project: &str) -> Vec<String> {
     let home = io
         .env_get(HOME.to_owned())
         .await
+        .ok()
+        .flatten()
         .filter(|home| !home.is_empty());
 
     let platform = if cfg!(windows) {
-        io.env_get(String::from("APPDATA")).await
+        io.env_get(String::from("APPDATA")).await.ok().flatten()
     } else if cfg!(target_os = "macos") {
         home.as_deref()
             .map(|home| join(home, "Library/Application Support"))
     } else {
         let xdg = io.env_get(String::from("XDG_CONFIG_HOME")).await;
+        let xdg = xdg.ok().flatten();
         let xdg = xdg.filter(|dir| dir.starts_with('/'));
         xdg.or_else(|| home.as_deref().map(|home| join(home, ".config")))
     };

@@ -9,15 +9,20 @@ status: current
 The `toml` feature reads a product's TOML configuration through `toml::load`, an io-free coroutine: its default paths, the layering of several files, a missing configuration, a parse error shown by its position, and the account a command runs against.
 
 ### Requirement: The crate is I/O-free
-The crate SHALL be `no_std` with `alloc`, and SHALL reach the system only through io-free requests its coroutines yield: `EnvGet`, `FsPathCanonicalize`, `FsFileRead`, `ProcessExec` and `NotifySend`. `std` SHALL come in only with the `net` feature, through the view types of io-free-hosts.
+The crate SHALL be `no_std` with `alloc`, and SHALL reach the system only through io-free requests its coroutines yield: `EnvGet`, `FsPathMeta`, `FsPathCanonicalize`, `FsFileRead`, `ProcessExec` and `NotifySend`. `std` SHALL come in only with the `net` feature, through the view types of io-free-hosts.
 
 ### Requirement: The loader is a coroutine
-`toml::load` SHALL read the environment through `EnvGet`, tell whether a layer exists and which layers name one file through `FsPathCanonicalize`, read the layers through `FsFileRead`, and merge and parse them without I/O. With explicit paths, it SHALL load them as layers in order. Without, the default paths, lowest precedence first, SHALL be the platform's configuration directory holding `<project>/config.toml` (`$XDG_CONFIG_HOME` when absolute, else `~/.config`; `~/Library/Application Support` on macOS; `%APPDATA%` on Windows), then `~/.config/<project>/config.toml`, then `~/.<project>rc`, the home being `HOME` (`USERPROFILE` on Windows); the ones that exist SHALL be loaded as layers, a file named twice, through a symbolic link or `$XDG_CONFIG_HOME` unset, once. No home and no platform directory SHALL fail with `LoadError::NoDefaultPath`.
+`toml::load` SHALL read the environment through `EnvGet`, a value that is not valid Unicode read as unset, tell whether the first explicit path exists through `FsPathMeta`, tell which default layers exist and which name one file through `FsPathCanonicalize`, read the layers through `FsFileRead`, and merge and parse them without I/O. With explicit paths, it SHALL load them as layers in order, each read at the exact path the caller gives as an io-free `FsPath`, a path that is not UTF-8 included, never through lossy text; its errors SHALL show it lossily, U+FFFD in place of each invalid sequence. Without, the default paths, lowest precedence first, SHALL be the platform's configuration directory holding `<project>/config.toml` (`$XDG_CONFIG_HOME` when absolute, else `~/.config`; `~/Library/Application Support` on macOS; `%APPDATA%` on Windows), then `~/.config/<project>/config.toml`, then `~/.<project>rc`, the home being `HOME` (`USERPROFILE` on Windows); the ones that exist SHALL be loaded as layers, a file named twice, through a symbolic link or `$XDG_CONFIG_HOME` unset, once. No home and no platform directory SHALL fail with `LoadError::NoDefaultPath`.
 
 #### Scenario: An rc file beside the platform one
 - **GIVEN** `$XDG_CONFIG_HOME/test/config.toml` holding `xs = [1]` and `~/.testrc` holding `xs = [2]`
 - **WHEN** the configuration of `test` is loaded
 - **THEN** it holds `xs = [1, 2]`
+
+#### Scenario: An explicit path that is not UTF-8
+- **GIVEN** `-c` naming a file whose name holds the byte `0xFF`, handed as io-free-hosts' `fs_path_from_std` gives it
+- **WHEN** the configuration is loaded
+- **THEN** that file is read, while the path's lossy text names no configuration
 
 ### Requirement: Layers merge deep
 Each layer SHALL be merged over the ones before: a table key by key, an array appended to, any other value replaced by one of the same type. Values of different types at one key SHALL fail with `LoadError::Merge`, reading "Merge TOML subconfigs error: incompatible types at `{key}`, base is {type}, override is {type}", the key dotted from `$`.

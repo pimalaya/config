@@ -18,9 +18,10 @@
 //!
 //! [`toml`] (`toml` feature) loads a project's configuration:
 //! [`toml::load`] is a coroutine yielding `EnvGet` for the default
-//! locations and the shell-expanded fields, `FsPathCanonicalize` and
-//! `FsFileRead` for the layers, which it deep-merges (the rc file over the
-//! platform one) and parses purely. A missing configuration is a
+//! locations and the shell-expanded fields, `FsPathMeta`,
+//! `FsPathCanonicalize` and `FsFileRead` for the layers, read at their exact
+//! paths, which it deep-merges (the rc file over the platform one) and
+//! parses purely. A missing configuration is a
 //! [`ConfigMissingError`] naming where it was looked for, and
 //! [`TomlConfig::take_account`] takes the named or default account.
 //!

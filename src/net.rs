@@ -7,7 +7,8 @@
 //! what it leaves unset ([`TlsConfig::inherit`]), its proxy table
 //! replacing the account's whole. [`profile_view`] projects one backend's
 //! tables onto the `NetProfileView` its net module connects with: an
-//! application builds its `NetView` from one profile per backend.
+//! application builds its `NetView` from one profile per backend, and
+//! shares it with the net module as an `Arc<NetView>`.
 //!
 //! Both tables refuse a key they do not read, at every level, through
 //! serde's `deny_unknown_fields` alone. Paths are expanded as
