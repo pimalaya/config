@@ -6,7 +6,7 @@ status: current
 
 # Commands
 
-The `command` module reads a command a configuration holds, a shell line string or a program-plus-arguments list, as a `CommandConfig` written back in the shape it was read, the argv it runs, and the `Timeout` a hook command may run under. It builds no process: a caller runs the argv through io-free's `ProcessExec` or a process of its own.
+The `command` module reads a command a configuration holds, a shell line string or a program-plus-arguments list, as a `CommandConfig` written back in the shape it was read, the argv it runs, and the `Timeout` a hook command may run under. It builds no process: a caller runs the argv through io-process's `ProcessExec` or a process of its own.
 
 ### Requirement: `cmd` is the alias of `command`
 Wherever pimalaya-config reads a command under a key, the key SHALL be `command` and `cmd` SHALL be accepted as its alias, read the same and written back as `command`: the command of a `Secret`, and the field a line sets for `sample::variants`. A consumer keying a `CommandConfig` of its own SHALL name the key `command` and accept `cmd` the same way (`#[serde(alias = "cmd")]`).

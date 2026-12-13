@@ -1,10 +1,10 @@
 //! Secrets a configuration holds: a literal, or a command printing it.
 //!
-//! [`Secret::resolve`] is a coroutine running the command through io-free's
-//! `ProcessExec`. [`SecretResolver`] memoizes those runs, so a command named
-//! by several fields runs once; filled before any session, it answers every
-//! worker through [`SecretResolver::get`], without I/O, shared read-only
-//! (`Arc<SecretResolver>`).
+//! [`Secret::resolve`] is a coroutine running the command through
+//! io-process's `ProcessExec`. [`SecretResolver`] memoizes those runs, so a
+//! command named by several fields runs once; filled before any session, it
+//! answers every worker through [`SecretResolver::get`], without I/O, shared
+//! read-only (`Arc<SecretResolver>`).
 
 use core::{error::Error, fmt};
 
@@ -16,11 +16,8 @@ use alloc::{
     vec::Vec,
 };
 
-use io_free::{
-    io::Io,
-    process::{ProcessCommand, ProcessExec},
-    vocab::Yields,
-};
+use io_free::{io::Io, vocab::Yields};
+use io_process::{ProcessAsk, ProcessCommand, ProcessExec};
 use log::{debug, trace};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{

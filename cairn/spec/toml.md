@@ -9,10 +9,10 @@ status: current
 The `toml` feature reads a product's TOML configuration through `toml::load`, an io-free coroutine: its default paths, the layering of several files, a missing configuration, a parse error shown by its position, and the account a command runs against.
 
 ### Requirement: The crate is I/O-free
-The crate SHALL be `no_std` with `alloc`, and SHALL reach the system only through io-free requests its coroutines yield: `EnvGet`, `FsPathMeta`, `FsPathCanonicalize`, `FsFileRead`, `ProcessExec` and `NotifySend`. `std` SHALL come in only with the `net` feature, through the view types of io-free-hosts.
+The crate SHALL be `no_std` with `alloc`, and SHALL reach the system only through the requests its io-free coroutines yield: `EnvGet` (io-env), `FsPathMeta`, `FsPathCanonicalize` and `FsFileRead` (io-fs), `ProcessExec` (io-process) and `NotifySend` (io-notify). `std` SHALL come in only with the `net` feature, through the view types of io-net-std.
 
 ### Requirement: The loader is a coroutine
-`toml::load` SHALL read the environment through `EnvGet`, a value that is not valid Unicode read as unset, tell whether the first explicit path exists through `FsPathMeta`, tell which default layers exist and which name one file through `FsPathCanonicalize`, read the layers through `FsFileRead`, and merge and parse them without I/O. With explicit paths, it SHALL load them as layers in order, each read at the exact path the caller gives as an io-free `FsPath`, a path that is not UTF-8 included, never through lossy text; its errors SHALL show it lossily, U+FFFD in place of each invalid sequence. Without, the default paths, lowest precedence first, SHALL be the platform's configuration directory holding `<project>/config.toml` (`$XDG_CONFIG_HOME` when absolute, else `~/.config`; `~/Library/Application Support` on macOS; `%APPDATA%` on Windows), then `~/.config/<project>/config.toml`, then `~/.<project>rc`, the home being `HOME` (`USERPROFILE` on Windows); the ones that exist SHALL be loaded as layers, a file named twice, through a symbolic link or `$XDG_CONFIG_HOME` unset, once. No home and no platform directory SHALL fail with `LoadError::NoDefaultPath`.
+`toml::load` SHALL read the environment through `EnvGet`, a value that is not valid Unicode read as unset, tell whether the first explicit path exists through `FsPathMeta`, tell which default layers exist and which name one file through `FsPathCanonicalize`, read the layers through `FsFileRead`, and merge and parse them without I/O. With explicit paths, it SHALL load them as layers in order, each read at the exact path the caller gives as an io-fs `FsPath`, a path that is not UTF-8 included, never through lossy text; its errors SHALL show it lossily, U+FFFD in place of each invalid sequence. Without, the default paths, lowest precedence first, SHALL be the platform's configuration directory holding `<project>/config.toml` (`$XDG_CONFIG_HOME` when absolute, else `~/.config`; `~/Library/Application Support` on macOS; `%APPDATA%` on Windows), then `~/.config/<project>/config.toml`, then `~/.<project>rc`, the home being `HOME` (`USERPROFILE` on Windows); the ones that exist SHALL be loaded as layers, a file named twice, through a symbolic link or `$XDG_CONFIG_HOME` unset, once. No home and no platform directory SHALL fail with `LoadError::NoDefaultPath`.
 
 #### Scenario: An rc file beside the platform one
 - **GIVEN** `$XDG_CONFIG_HOME/test/config.toml` holding `xs = [1]` and `~/.testrc` holding `xs = [2]`
@@ -20,7 +20,7 @@ The crate SHALL be `no_std` with `alloc`, and SHALL reach the system only throug
 - **THEN** it holds `xs = [1, 2]`
 
 #### Scenario: An explicit path that is not UTF-8
-- **GIVEN** `-c` naming a file whose name holds the byte `0xFF`, handed as io-free-hosts' `fs_path_from_std` gives it
+- **GIVEN** `-c` naming a file whose name holds the byte `0xFF`, handed as io-fs-std's `fs_path_from_std` gives it
 - **WHEN** the configuration is loaded
 - **THEN** that file is read, while the path's lossy text names no configuration
 

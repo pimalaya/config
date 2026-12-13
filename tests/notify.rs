@@ -3,10 +3,8 @@
 //! Notifications sent on a catalogue whose notify module is scripted: it
 //! records each notification and answers as its view says.
 
-use io_free::{
-    notify::{NotifySendError, NotifySendParams},
-    run::Run,
-};
+use io_free::run::Run;
+use io_notify::{NotifySendError, NotifySendParams};
 use pimalaya_config::notify::{Notification, NotificationTemplate};
 
 /// The notify module: records each notification, answers from its view.
@@ -14,11 +12,10 @@ mod notify {
     use io_free::{
         app::{self, Serve},
         buffer::HostBuffers,
-        notify::{NotifySend, NotifySendError, NotifySendParams},
         pump::Answer,
-        slot,
         vocab::Yields,
     };
+    use io_notify::{NotifySend, NotifySendError, NotifySendParams, NotifySlot};
 
     /// Whether a notification service answers.
     pub struct Desktop(pub bool);
@@ -58,7 +55,7 @@ mod notify {
     }
 
     pub type Module<'a> = NotifyScripted<'a>;
-    pub type Slot = slot::Notify;
+    pub type Slot = NotifySlot;
 }
 
 io_free::app! {

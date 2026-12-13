@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Added `toml::load`, the loader as an io-free coroutine.
 
-  It takes its explicit paths as io-free `FsPath`s, read exactly, a path that is not UTF-8 included (io-free-hosts' `fs_path_from_std` gives one from a `Path`). It yields `EnvGet` for the default locations and the variables a marked field names (a value that is not valid Unicode read as unset), `FsPathMeta` for whether the first explicit path exists, `FsPathCanonicalize` for which default layers exist and which name one file, and `FsFileRead` for the layers; merging and parsing are pure. It fails with `toml::LoadError`, `LoadError::Missing` holding the `ConfigMissingError`.
+  It takes its explicit paths as io-fs `FsPath`s, read exactly, a path that is not UTF-8 included (io-fs-std's `fs_path_from_std` gives one from a `Path`). It yields `EnvGet` for the default locations and the variables a marked field names (a value that is not valid Unicode read as unset), `FsPathMeta` for whether the first explicit path exists, `FsPathCanonicalize` for which default layers exist and which name one file, and `FsFileRead` for the layers; merging and parsing are pure. It fails with `toml::LoadError`, `LoadError::Missing` holding the `ConfigMissingError`.
 
 - Added the `shell` module: `shell::expand` over a lookup, and the deserializers `shell::expanded` and `shell::expanded_opt` for any field built from a `String` (a `PathBuf` included), which the loader expands from the environment it reads. Read any other way, or under `flatten`, an untagged or an internally tagged enum, a value stays as written.
 
@@ -22,11 +22,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Added `notify::Notification::send`, a coroutine sending the notification through `NotifySend`, and `Notification::sound_name`, the freedesktop sound a caller asks (an `AUDIO` alarm's `alarm-clock-elapsed`), never read from a table.
 
-- Added the `net` cargo feature and module: the `ProxyConfig` and `TlsConfig` tables (`TlsConfig::inherit`), and their projection onto io-free-hosts' net view: `From<&TlsConfig> for Tls`, `ProxyConfig::to_net_proxy`, `net::profile_view`.
+- Added the `net` cargo feature and module: the `ProxyConfig` and `TlsConfig` tables (`TlsConfig::inherit`), and their projection onto io-net-std's net view: `From<&TlsConfig> for Tls`, `ProxyConfig::to_net_proxy`, `net::profile_view`.
 
 ### Changed
 
-- **BREAKING**: Changed the crate to `no_std` with `alloc`, `std` coming only with the `net` feature, through io-free-hosts.
+- **BREAKING**: Changed the crate to `no_std` with `alloc`, `std` coming only with the `net` feature, through io-net-std.
 
 - **BREAKING**: Changed `toml::TomlConfig` to the project's name, sample URL and accounts: `load`, `from_paths`, `from_paths_or_default`, `from_default_paths`, `target_path`, `default_path`, `default_paths` and `valid_default_paths` are replaced by `toml::load`, and `take_account` stays.
 

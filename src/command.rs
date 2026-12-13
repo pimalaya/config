@@ -2,7 +2,8 @@
 //!
 //! [`CommandConfig`] is the configured shape, kept as written: comparable,
 //! ordered, hashable and cheap to clone. [`CommandConfig::argv`] is what
-//! runs it, through io-free's `ProcessExec` or a process the caller builds.
+//! runs it, through io-process's `ProcessExec` or a process the caller
+//! builds.
 //!
 //! Two TOML shapes are accepted:
 //!

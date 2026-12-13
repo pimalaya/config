@@ -1,5 +1,5 @@
-//! The family's network tables and their projection onto the net module of
-//! io-free-hosts.
+//! The family's network tables and their projection onto the net view of
+//! io-net-std.
 //!
 //! An account takes a [`TlsConfig`] at `tls` and a [`ProxyConfig`] at
 //! `proxy`, and each of its network backends at `<backend>.tls` and
@@ -19,12 +19,10 @@ use core::{error::Error, fmt, ops::RangeInclusive};
 use alloc::string::String;
 use std::path::PathBuf;
 
-use io_free_hosts::{
-    net::{
-        proxy::{NetProxy, NetProxyCredentials, NetProxyError},
-        view::NetProfileView,
-    },
+use io_net_std::{
+    proxy::{NetProxy, NetProxyCredentials, NetProxyError},
     tls::{Rustls, RustlsCrypto, Tls, TlsClient, TlsProvider, TlsServer},
+    view::NetProfileView,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -300,7 +298,7 @@ mod tests {
     };
     use std::path::PathBuf;
 
-    use io_free_hosts::{net::proxy::NetProxy, tls::TlsProvider};
+    use io_net_std::{proxy::NetProxy, tls::TlsProvider};
     use secrecy::{ExposeSecret, SecretString};
 
     use crate::{

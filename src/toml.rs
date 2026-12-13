@@ -24,15 +24,12 @@ use alloc::{
 };
 
 use ::toml::{Value, de::Error as TomlError};
-use io_free::{
-    env::EnvGet,
-    fs::{
-        FsError,
-        file::FsFileRead,
-        path::{FsPath, FsPathCanonicalize, FsPathMeta},
-    },
-    io::Io,
-    vocab::Yields,
+use io_env::{EnvAsk, EnvGet};
+use io_free::{io::Io, vocab::Yields};
+use io_fs::{
+    FsAsk, FsError,
+    file::FsFileRead,
+    path::{FsPath, FsPathCanonicalize, FsPathMeta},
 };
 use log::debug;
 use serde::Deserialize;
@@ -300,7 +297,7 @@ pub trait TomlConfig: for<'de> Deserialize<'de> {
 /// twice taken once.
 ///
 /// `paths` are read exactly as the platform spells them, a path that is not
-/// UTF-8 included (io-free-hosts' `fs_path_from_std` gives one from a std
+/// UTF-8 included (io-fs-std's `fs_path_from_std` gives one from a std
 /// `Path`); errors show them lossily.
 ///
 /// Fails with [`LoadError::Missing`] when the first explicit path does

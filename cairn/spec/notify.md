@@ -6,7 +6,7 @@ status: current
 
 # Notifications
 
-The `notify` module reads desktop notifications from a configuration: `Notification`, ready to send through io-free's `NotifySend`, and `NotificationTemplate`, whose variables the caller fills when it sends it.
+The `notify` module reads desktop notifications from a configuration: `Notification`, ready to send through io-notify's `NotifySend`, and `NotificationTemplate`, whose variables the caller fills when it sends it.
 
 ### Requirement: A notification template reads as a notification does
 `notify::NotificationTemplate` SHALL deserialize from the table `notify::Notification` reads, `{ summary, body }`, the summary required and not blank, the body defaulting to empty, unknown keys refused, and SHALL serialize back to it, omitting an empty body. A malformed variable SHALL be refused when the template is read.

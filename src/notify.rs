@@ -1,7 +1,7 @@
 //! Desktop notifications a configuration holds.
 //!
 //! [`Notification`] reads from a table carrying the two fields every
-//! notification daemon renders, and is sent through io-free's
+//! notification daemon renders, and is sent through io-notify's
 //! `NotifySend` ([`Notification::send`]), whichever host the application
 //! answers it with:
 //!
@@ -24,11 +24,8 @@ use core::{error::Error, fmt};
 
 use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 
-use io_free::{
-    io::Io,
-    notify::{NotifySend, NotifySendError, NotifySendParams},
-    vocab::Yields,
-};
+use io_free::{io::Io, vocab::Yields};
+use io_notify::{NotifyAsk, NotifySend, NotifySendError, NotifySendParams};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 /// Whether the platform's notification daemon reads Pango markup, as the

@@ -14,7 +14,11 @@
 //! ## Layout
 //!
 //! The crate is `no_std` with `alloc`. Only the `net` feature brings `std`
-//! in, through the view types of io-free-hosts.
+//! in, through the view types of io-net-std.
+//!
+//! The requests come from one crate per domain: `EnvGet` from io-env, the
+//! filesystem requests from io-fs, `ProcessExec` from io-process and
+//! `NotifySend` from io-notify, each asked through its `*Ask` trait.
 //!
 //! [`toml`] (`toml` feature) loads a project's configuration:
 //! [`toml::load`] is a coroutine yielding `EnvGet` for the default
@@ -41,7 +45,7 @@
 //! whose variables the caller fills, and sends one through `NotifySend`.
 //!
 //! [`net`] (`net` feature) reads the family's `proxy` and `tls` tables and
-//! projects them onto the net module's view of io-free-hosts.
+//! projects them onto the net view of io-net-std.
 //!
 //! [`sample`] (`sample` feature, for dev-dependencies) builds the variants
 //! of a documented sample configuration, for a test to parse them all.

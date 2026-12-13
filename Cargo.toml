@@ -18,25 +18,35 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["toml"]
-net = ["dep:io-free-hosts", "serde/std"]
+net = ["dep:io-net-std", "serde/std"]
 sample = []
 toml = ["dep:toml"]
 
 [dependencies]
+io-env = { version = "0.1", default-features = false }
 io-free = { version = "0.1", default-features = false }
-io-free-hosts = { version = "0.1", default-features = false, features = ["net"], optional = true }
+io-fs = { version = "0.1", default-features = false }
+io-net-std = { version = "0.1", default-features = false, optional = true }
+io-notify = { version = "0.1", default-features = false }
+io-process = { version = "0.1", default-features = false }
 log = { version = "0.4", default-features = false }
 secrecy = { version = "0.10", default-features = false }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 toml = { version = "1.1", default-features = false, features = ["parse", "serde"], optional = true }
 
 [dev-dependencies]
-io-free-hosts = { version = "0.1", default-features = false, features = ["std", "fs"] }
+io-fs-std = { version = "0.1", default-features = false }
 tempfile = "3"
 toml = { version = "1.1", default-features = false, features = ["std", "parse", "display", "serde"] }
 
 [patch.crates-io]
+io-env = { git = "https://github.com/pimalaya/io-env", branch = "master" }
 io-free = { git = "https://github.com/pimalaya/io-free", branch = "master" }
-io-free-hosts = { git = "https://github.com/pimalaya/io-free-hosts", branch = "master" }
+io-fs = { git = "https://github.com/pimalaya/io-fs", branch = "master" }
+io-fs-std = { git = "https://github.com/pimalaya/io-fs-std", branch = "master" }
 io-http = { git = "https://github.com/pimalaya/io-http", branch = "coroutine-v2" }
+io-net = { git = "https://github.com/pimalaya/io-net", branch = "master" }
+io-net-std = { git = "https://github.com/pimalaya/io-net-std", branch = "master" }
+io-notify = { git = "https://github.com/pimalaya/io-notify", branch = "master" }
+io-process = { git = "https://github.com/pimalaya/io-process", branch = "master" }
 io-socks = { git = "https://github.com/pimalaya/io-socks", branch = "master" }

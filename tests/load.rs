@@ -1,16 +1,14 @@
 //! # Load
 //!
-//! `toml::load` on a catalogue: io-free-hosts' fs module over a temporary
+//! `toml::load` on a catalogue: io-fs-std's fs module over a temporary
 //! directory, and a scripted env module recording each variable asked.
 
 #![cfg(feature = "toml")]
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
-use io_free::{
-    fs::{FsError, path::FsPath},
-    run::Run,
-};
+use io_free::run::Run;
+use io_fs::{FsError, path::FsPath};
 use pimalaya_config::{
     secret::Secret,
     toml::{self, ConfigMissingError, LoadError, ParseError, TomlConfig},
@@ -23,12 +21,11 @@ use tempfile::{TempDir, tempdir};
 mod env {
     use std::collections::BTreeMap;
 
+    use io_env::{EnvGet, EnvSlot};
     use io_free::{
         app::{self, Serve},
         buffer::HostBuffers,
-        env::EnvGet,
         pump::Answer,
-        slot,
         vocab::Yields,
     };
 
@@ -66,11 +63,11 @@ mod env {
     }
 
     pub type Module<'a> = EnvScripted<'a>;
-    pub type Slot = slot::Env;
+    pub type Slot = EnvSlot;
 }
 
 io_free::app! {
-    fs: io_free_hosts::fs::std;
+    fs: io_fs_std;
     env: env;
 }
 
@@ -454,7 +451,7 @@ fn the_loader_is_send() {
 fn an_explicit_path_not_utf8_is_read_exactly() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
-    use io_free_hosts::fs::std::fs_path_from_std;
+    use io_fs_std::fs_path_from_std;
 
     let home = Home::new();
     let path = home.dir.path().join(OsStr::from_bytes(b"conf\xffig.toml"));

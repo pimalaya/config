@@ -6,10 +6,10 @@ status: current
 
 # Secrets
 
-The `secret` module reads a `Secret`, a literal read from the configuration or a command whose standard output holds the value, and resolves it through io-free's `ProcessExec`; `SecretResolver` runs each command once and answers every worker without I/O.
+The `secret` module reads a `Secret`, a literal read from the configuration or a command whose standard output holds the value, and resolves it through io-process's `ProcessExec`; `SecretResolver` runs each command once and answers every worker without I/O.
 
 ### Requirement: The secret command's input is the host's
-`Secret::resolve` SHALL yield one `ProcessExec` asking the command's argv (`CommandConfig::argv`) with no input, leaving the input to the host: io-free-hosts' process module lends the terminal to a command given no input when there is one and its `terminal` option is set, so a command prompting for a password can ask for it, and a null input otherwise, so input piped to the application never reaches the command. The first line of the command's standard output, its line break trimmed, SHALL be the value. A literal SHALL resolve to itself, nothing yielded.
+`Secret::resolve` SHALL yield one `ProcessExec` asking the command's argv (`CommandConfig::argv`) with no input, leaving the input to the host: the process host (io-process-std) lends the terminal to a command given no input when there is one and its `terminal` option is set, so a command prompting for a password can ask for it, and a null input otherwise, so input piped to the application never reaches the command. The first line of the command's standard output, its line break trimmed, SHALL be the value. A literal SHALL resolve to itself, nothing yielded.
 
 #### Scenario: A prompting command under a terminal
 - **GIVEN** a secret command asking for a password on its terminal, such as `systemd-ask-password`, and an application whose process module lends the terminal

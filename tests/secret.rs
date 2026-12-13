@@ -5,7 +5,8 @@
 
 use std::{collections::BTreeMap, sync::Arc, thread};
 
-use io_free::{process::ProcessOutput, run::Run};
+use io_free::run::Run;
+use io_process::ProcessOutput;
 use pimalaya_config::{
     command::CommandConfig,
     secret::{Secret, SecretError, SecretResolver},
@@ -19,11 +20,10 @@ mod process {
     use io_free::{
         app::{self, Serve},
         buffer::HostBuffers,
-        process::{ProcessCommand, ProcessExec, ProcessOutput},
         pump::Answer,
-        slot,
         vocab::Yields,
     };
+    use io_process::{ProcessCommand, ProcessExec, ProcessOutput, ProcessSlot};
 
     /// The output of each program, by argv; any other is not found.
     pub struct Script(pub BTreeMap<Vec<String>, ProcessOutput>);
@@ -67,7 +67,7 @@ mod process {
     }
 
     pub type Module<'a> = ProcessScripted<'a>;
-    pub type Slot = slot::Process;
+    pub type Slot = ProcessSlot;
 }
 
 io_free::app! {
