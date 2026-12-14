@@ -22,11 +22,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Added `notify::Notification::send`, a coroutine sending the notification through `NotifySend`, and `Notification::sound_name`, the freedesktop sound a caller asks (an `AUDIO` alarm's `alarm-clock-elapsed`), never read from a table.
 
-- Added the `net` cargo feature and module: the `ProxyConfig` and `TlsConfig` tables (`TlsConfig::inherit`), and their projection onto io-net-std's net view: `From<&TlsConfig> for Tls`, `ProxyConfig::to_net_proxy`, `net::profile_view`.
+- Added the `net` cargo feature and module: the `ProxyConfig` and `TlsConfig` tables (`TlsConfig::inherit`), which need no network crate, so a build with no network backend parses them as one with.
+
+- Added the `net-std` cargo feature and the `net::view` module: the projection of the tables onto io-net-std's net view, `From<&TlsConfig> for Tls`, `ProxyConfig::to_net_proxy`, `net::view::profile_view` and `net::view::ProxyConfigError`.
 
 ### Changed
 
-- **BREAKING**: Changed the crate to `no_std` with `alloc`, `std` coming only with the `net` feature, through io-net-std.
+- **BREAKING**: Changed the crate to `no_std` with `alloc`, `std` coming only with the `net` feature, for the paths of its tables.
 
 - **BREAKING**: Changed `toml::TomlConfig` to the project's name, sample URL and accounts: `load`, `from_paths`, `from_paths_or_default`, `from_default_paths`, `target_path`, `default_path`, `default_paths` and `valid_default_paths` are replaced by `toml::load`, and `take_account` stays.
 

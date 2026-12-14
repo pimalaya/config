@@ -18,7 +18,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["toml"]
-net = ["dep:io-net-std", "serde/std"]
+net = ["serde/std"]
+net-std = ["dep:io-net-std", "net"]
 sample = []
 toml = ["dep:toml"]
 

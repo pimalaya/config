@@ -14,7 +14,7 @@
 //! ## Layout
 //!
 //! The crate is `no_std` with `alloc`. Only the `net` feature brings `std`
-//! in, through the view types of io-net-std.
+//! in, for the paths its tables hold.
 //!
 //! The requests come from one crate per domain: `EnvGet` from io-env, the
 //! filesystem requests from io-fs, `ProcessExec` from io-process and
@@ -44,8 +44,10 @@
 //! [`notify`] reads a [`Notification`] and a [`NotificationTemplate`]
 //! whose variables the caller fills, and sends one through `NotifySend`.
 //!
-//! [`net`] (`net` feature) reads the family's `proxy` and `tls` tables and
-//! projects them onto the net view of io-net-std.
+//! [`net`] (`net` feature) reads the family's `proxy` and `tls` tables,
+//! which need no network crate, so a build with no network backend parses
+//! them as one with. [`net::view`] (`net-std` feature) projects them onto
+//! the net view of io-net-std.
 //!
 //! [`sample`] (`sample` feature, for dev-dependencies) builds the variants
 //! of a documented sample configuration, for a test to parse them all.

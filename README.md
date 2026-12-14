@@ -25,7 +25,7 @@ Config utils for Pimalaya
 - **Secret resolution**: a secret is a literal value or a command printing it, resolved by a coroutine running the command; a resolver runs each command once, then answers every worker without I/O.
 - **Command deserialization**: a command read as a shell line string or a program-plus-arguments list, written back unchanged, under the key `command` or its alias `cmd`.
 - **Desktop notifications**: a summary and a body, or a template expanding the shell's variable syntax with the values the caller supplies, sent through the application's notify module.
-- **Network tables**: the family's `proxy` and `tls` tables and their projection onto the net view of [io-net-std](https://github.com/pimalaya/io-net-std) (requires `net` feature).
+- **Network tables**: the family's `proxy` and `tls` tables (requires `net` feature), and their projection onto the net view of [io-net-std](https://github.com/pimalaya/io-net-std) (requires `net-std` feature).
 - **Sample configuration variants**: for a test, every variant a user may write from a documented sample configuration, each provider section uncommented, then each option on top of it (requires `sample` feature, meant for dev-dependencies).
 
 > [!TIP]
