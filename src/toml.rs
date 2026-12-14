@@ -540,16 +540,39 @@ fn sorted<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use core::pin::pin;
+
     use alloc::{
         borrow::ToOwned,
         collections::BTreeMap,
+        format,
         string::{String, ToString},
+        vec::Vec,
     };
 
+    use io_env::{EnvGet, EnvGetError};
+    use io_free::{
+        buffer::ReadBuffer,
+        io::Io,
+        pump::{Pump, PumpState},
+        vocab,
+    };
+    use io_fs::{
+        FsError,
+        file::FsFileRead,
+        path::{FsKind, FsMeta, FsPath, FsPathCanonicalize, FsPathMeta},
+    };
+    use secrecy::ExposeSecret;
     use serde::Deserialize;
     use toml::Value;
 
-    use crate::toml::{AccountError, TomlConfig, join, merge};
+    use crate::{
+        secret::Secret,
+        toml::{
+            AccountError, ConfigMissingError, Document, LoadError, ParseError, TomlConfig,
+            expand::Env, join, load, merge,
+        },
+    };
 
     fn doc(s: &str) -> Value {
         toml::from_str(s).unwrap()
@@ -719,5 +742,470 @@ mod tests {
              or name one with `-a <NAME>`",
         );
         assert_eq!(config.accounts.len(), 3);
+    }
+
+    vocab! {
+        Test, TestYield, TestOutput {
+            Env(EnvGet),
+            Meta(FsPathMeta),
+            Canonicalize(FsPathCanonicalize),
+            Read(FsFileRead),
+        }
+    }
+
+    const SAMPLE_URL: &str = "https://example.org/config.sample.toml";
+
+    /// A configuration of several layers, its accounts holding fields
+    /// expanded by the loader.
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Layered {
+        #[serde(default)]
+        xs: Vec<i64>,
+        #[serde(default)]
+        accounts: BTreeMap<String, LayeredAccount>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LayeredAccount {
+        #[serde(default, deserialize_with = "crate::shell::expanded_opt")]
+        dir: Option<String>,
+        #[serde(default)]
+        dirs: Vec<Expanded>,
+        store: Option<Store>,
+        password: Option<Secret>,
+        host: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct Expanded(#[serde(deserialize_with = "crate::shell::expanded")] String);
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    #[serde(rename_all = "kebab-case")]
+    enum Store {
+        Maildir {
+            #[serde(deserialize_with = "crate::shell::expanded")]
+            root: String,
+        },
+    }
+
+    impl TomlConfig for Layered {
+        type Account = LayeredAccount;
+
+        fn project_name() -> &'static str {
+            "test"
+        }
+
+        fn sample_url() -> &'static str {
+            SAMPLE_URL
+        }
+
+        fn accounts(&self) -> impl Iterator<Item = (&str, bool)> {
+            self.accounts.keys().map(|name| (name.as_str(), false))
+        }
+
+        fn take_named_account(&mut self, name: &str) -> Option<(String, LayeredAccount)> {
+            self.accounts.remove_entry(name)
+        }
+    }
+
+    /// What the loader's host holds: variables, the canonical path of each
+    /// path that exists, and the files, `None` for one that cannot be read.
+    #[derive(Default)]
+    struct Host {
+        vars: BTreeMap<String, Result<String, EnvGetError>>,
+        canonical: BTreeMap<String, String>,
+        files: BTreeMap<String, Option<Vec<u8>>>,
+    }
+
+    impl Host {
+        fn var(mut self, name: &str, value: &str) -> Self {
+            self.vars.insert(name.to_owned(), Ok(value.to_owned()));
+            self
+        }
+
+        fn file(self, path: &str, text: &str) -> Self {
+            self.bytes(path, Some(text.as_bytes()))
+        }
+
+        fn bytes(mut self, path: &str, bytes: Option<&[u8]>) -> Self {
+            self.canonical.insert(path.to_owned(), path.to_owned());
+            self.files
+                .insert(path.to_owned(), bytes.map(<[u8]>::to_vec));
+            self
+        }
+
+        /// `path` naming the file at `target`.
+        fn link(mut self, path: &str, target: &str) -> Self {
+            self.canonical.insert(path.to_owned(), target.to_owned());
+            self
+        }
+    }
+
+    /// A request of the loader, as its host saw it.
+    #[derive(Debug, Eq, PartialEq)]
+    enum Asked {
+        Env(String),
+        Meta(String),
+        Canonicalize(String),
+        Read(String),
+    }
+
+    /// Runs `load` on `paths`, answering each request from `host`, and
+    /// returns its output with the requests it made.
+    fn run(host: &Host, paths: &[&str]) -> (Result<Layered, LoadError>, Vec<Asked>) {
+        let paths: Vec<FsPath> = paths.iter().map(|path| FsPath::from(*path)).collect();
+        let coroutine = pin!(load::<Layered, Test>(Io::new(), &paths));
+        let mut pump = Pump::<Test, _, _>::new(coroutine, ReadBuffer::new(1, 1));
+        let mut asked = Vec::new();
+
+        let output = loop {
+            let (request, answer) = match pump.resume() {
+                PumpState::Yielded { request, answer } => (request, answer),
+                PumpState::Complete(output) => break output,
+            };
+
+            let reply = match request {
+                TestYield::Env(name) => {
+                    let value = host.vars.get(&name).cloned().transpose();
+                    asked.push(Asked::Env(name));
+                    TestOutput::Env(value)
+                }
+                TestYield::Meta(path) => {
+                    let path = path.to_string();
+                    let meta = match host.files.contains_key(&path) {
+                        true => Ok(file_meta()),
+                        false => Err(FsError::NotFound),
+                    };
+                    asked.push(Asked::Meta(path));
+                    TestOutput::Meta(meta)
+                }
+                TestYield::Canonicalize(path) => {
+                    let canonical = host.canonical.get(&path).cloned();
+                    asked.push(Asked::Canonicalize(path));
+                    TestOutput::Canonicalize(canonical.ok_or(FsError::NotFound))
+                }
+                TestYield::Read(path) => {
+                    let path = path.to_string();
+                    let bytes = match host.files.get(&path) {
+                        Some(Some(bytes)) => Ok(bytes.clone()),
+                        Some(None) => Err(FsError::PermissionDenied),
+                        None => Err(FsError::NotFound),
+                    };
+                    asked.push(Asked::Read(path));
+                    TestOutput::Read(bytes)
+                }
+            };
+
+            answer.reply(reply);
+        };
+
+        (output, asked)
+    }
+
+    fn file_meta() -> FsMeta {
+        FsMeta {
+            kind: FsKind::File,
+            len: 0,
+            modified: None,
+            inode: 0,
+        }
+    }
+
+    /// The names of the variables the loader asked, in order.
+    fn vars(asked: &[Asked]) -> Vec<&str> {
+        let names = asked.iter().filter_map(|asked| match asked {
+            Asked::Env(name) => Some(name.as_str()),
+            _ => None,
+        });
+        names.collect()
+    }
+
+    /// The files the loader read, in order.
+    fn reads(asked: &[Asked]) -> Vec<&str> {
+        let paths = asked.iter().filter_map(|asked| match asked {
+            Asked::Read(path) => Some(path.as_str()),
+            _ => None,
+        });
+        paths.collect()
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn the_rc_file_layers_over_the_platform_one() {
+        let host = Host::default()
+            .var("HOME", "/home/u")
+            .var("XDG_CONFIG_HOME", "/xdg")
+            .file(
+                "/xdg/test/config.toml",
+                "xs = [1]\n[accounts.a]\nhost = \"x\"\n[accounts.b]\n",
+            )
+            .file(
+                "/home/u/.testrc",
+                "xs = [2]\n[accounts.a]\nhost = \"y\"\n[accounts.c]\n",
+            );
+
+        let (config, asked) = run(&host, &[]);
+        let config = config.unwrap();
+
+        assert_eq!(config.xs, [1, 2]);
+        assert_eq!(config.accounts["a"].host.as_deref(), Some("y"));
+        assert!(config.accounts.contains_key("b") && config.accounts.contains_key("c"));
+        assert_eq!(
+            asked,
+            [
+                Asked::Env(String::from("HOME")),
+                Asked::Env(String::from("XDG_CONFIG_HOME")),
+                Asked::Canonicalize(String::from("/xdg/test/config.toml")),
+                Asked::Canonicalize(String::from("/home/u/.config/test/config.toml")),
+                Asked::Canonicalize(String::from("/home/u/.testrc")),
+                Asked::Read(String::from("/xdg/test/config.toml")),
+                Asked::Read(String::from("/home/u/.testrc")),
+            ]
+        );
+    }
+
+    /// `XDG_CONFIG_HOME` unset makes the platform path `~/.config`, the second
+    /// default path, and the rc file links to it: one file, read once.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_file_named_twice_is_one_layer() {
+        let config = "/home/u/.config/test/config.toml";
+        let host = Host::default()
+            .var("HOME", "/home/u")
+            .file(config, "xs = [1]\n")
+            .link("/home/u/.testrc", config);
+
+        let (loaded, asked) = run(&host, &[]);
+
+        assert_eq!(loaded.unwrap().xs, [1]);
+        assert_eq!(reads(&asked), [config]);
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_first_run_is_a_configuration_missing_at_the_platform_path() {
+        let host = Host::default()
+            .var("HOME", "/home/u")
+            .var("XDG_CONFIG_HOME", "/xdg");
+
+        let (config, asked) = run(&host, &[]);
+
+        let Err(LoadError::Missing(missing)) = config else {
+            panic!("{config:?}");
+        };
+        assert_eq!(
+            missing,
+            ConfigMissingError {
+                path: String::from("/xdg/test/config.toml"),
+                sample_url: SAMPLE_URL,
+            }
+        );
+        assert_eq!(vars(&asked), ["HOME", "XDG_CONFIG_HOME"]);
+        assert!(reads(&asked).is_empty());
+    }
+
+    #[test]
+    fn no_home_is_no_default_path() {
+        let (config, asked) = run(&Host::default(), &[]);
+
+        assert!(
+            matches!(config, Err(LoadError::NoDefaultPath)),
+            "{config:?}"
+        );
+        assert!(asked.iter().all(|asked| matches!(asked, Asked::Env(_))));
+    }
+
+    /// A mistyped `-c` path shows up as itself, not as a first run, and asks
+    /// no variable; a later one is skipped.
+    #[test]
+    fn an_explicit_path_wins_over_both_defaults() {
+        let host = Host::default()
+            .var("HOME", "/home/u")
+            .file("/home/u/.testrc", "xs = [9]\n")
+            .file("/base.toml", "xs = [1]\n");
+
+        let (config, asked) = run(&host, &["/typo.toml"]);
+
+        assert_eq!(
+            config.unwrap_err().to_string(),
+            format!("No configuration found at /typo.toml, start from the sample: {SAMPLE_URL}")
+        );
+        assert_eq!(asked, [Asked::Meta(String::from("/typo.toml"))]);
+
+        let (config, asked) = run(&host, &["/base.toml", "/typo.toml"]);
+
+        assert_eq!(config.unwrap().xs, [1]);
+        assert_eq!(reads(&asked), ["/base.toml", "/typo.toml"]);
+        assert!(vars(&asked).is_empty());
+    }
+
+    /// The loader reads the variables the marked fields name, and only them: a
+    /// secret holding a `$` is never looked up.
+    #[cfg(unix)]
+    #[test]
+    fn a_marked_field_is_expanded_from_the_environment_read() {
+        let host = Host::default()
+            .var("HOME", "/home/u")
+            .var("DIR", "/srv")
+            .var("EMPTY", "")
+            .file(
+                "/config.toml",
+                r#"
+[accounts.a]
+dir = "~/mail"
+dirs = ["$DIR/x", "${UNSET:-/tmp}/y", "$UNSET/z", "${EMPTY:-e}"]
+store.maildir.root = "${DIR}/root"
+password.raw = "pa$$word$SECRET"
+"#,
+            );
+
+        let (config, asked) = run(&host, &["/config.toml"]);
+        let (_, account) = config.unwrap().take_account(Some("a")).unwrap();
+
+        assert_eq!(account.dir.as_deref(), Some("/home/u/mail"));
+        assert_eq!(
+            account.dirs,
+            ["/srv/x", "/tmp/y", "$UNSET/z", ""].map(|dir| Expanded(dir.into()))
+        );
+        assert_eq!(
+            account.store,
+            Some(Store::Maildir {
+                root: String::from("/srv/root")
+            })
+        );
+
+        let Some(Secret::Raw(password)) = account.password else {
+            panic!("no literal read");
+        };
+        assert_eq!(password.expose_secret(), "pa$$word$SECRET");
+
+        let mut names = vars(&asked);
+        names.sort_unstable();
+        assert_eq!(names, ["DIR", "EMPTY", "HOME", "UNSET"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn merged_layers_are_expanded_too() {
+        let host = Host::default()
+            .var("HOME", "/home/u")
+            .var("DIR", "/srv")
+            .file("/base.toml", "[accounts.a]\ndir = \"$DIR/a\"\n")
+            .file("/over.toml", "[accounts.a]\ndirs = [\"~\"]\n");
+
+        let (config, _) = run(&host, &["/base.toml", "/over.toml"]);
+        let account = &config.unwrap().accounts["a"];
+
+        assert_eq!(account.dir.as_deref(), Some("/srv/a"));
+        assert_eq!(account.dirs, [Expanded(String::from("/home/u"))]);
+    }
+
+    /// A variable set to a value that is not valid Unicode reads as unset.
+    #[test]
+    fn a_variable_not_unicode_is_unset() {
+        let mut host = Host::default().file(
+            "/config.toml",
+            "[accounts.a]\ndirs = [\"${BAD:-fallback}\", \"$BAD/x\"]\n",
+        );
+        host.vars
+            .insert(String::from("BAD"), Err(EnvGetError::NotUnicode));
+
+        let (config, asked) = run(&host, &["/config.toml"]);
+        let account = &config.unwrap().accounts["a"];
+
+        assert_eq!(
+            account.dirs,
+            [
+                Expanded(String::from("fallback")),
+                Expanded(String::from("$BAD/x"))
+            ]
+        );
+        assert_eq!(vars(&asked), ["BAD"]);
+    }
+
+    /// Only the first layer must be read: a later one that cannot be read, or
+    /// is not UTF-8, is skipped.
+    #[test]
+    fn a_later_layer_that_cannot_be_read_is_skipped() {
+        let host = Host::default()
+            .file("/base.toml", "xs = [1]\n")
+            .bytes("/locked.toml", None)
+            .bytes("/binary.toml", Some(&[0xff, 0xfe]))
+            .file("/over.toml", "xs = [2]\n");
+
+        let paths = ["/base.toml", "/locked.toml", "/binary.toml", "/over.toml"];
+        let (config, asked) = run(&host, &paths);
+
+        assert_eq!(config.unwrap().xs, [1, 2]);
+        assert_eq!(reads(&asked), paths);
+    }
+
+    /// Parses `layers`, each a path and its text, as the loader does once it
+    /// read them, with no variable read.
+    fn parse(layers: &[(&str, &str)]) -> Result<Layered, LoadError> {
+        let layers = layers.iter();
+        let texts = layers.map(|(path, text)| (path.to_string(), text.to_string()));
+        Document::new(texts.collect())?.deserialize(&Env::default())
+    }
+
+    #[test]
+    fn a_parse_error_shows_its_position_never_its_line() {
+        for (path, text, at) in [
+            (
+                "open.toml",
+                "xs = []\n[accounts.a]\npassword.raw = \"FAKE-hunter2\n",
+                3,
+            ),
+            ("unknown.toml", "[accounts.a]\nport = \"FAKE-hunter2\"\n", 2),
+            (
+                "bare.toml",
+                "[accounts.a]\npassword = \"FAKE-hunter2\"\n",
+                2,
+            ),
+        ] {
+            let config = parse(&[(path, text)]);
+
+            let Err(LoadError::Parse {
+                path: Some(failed),
+                source,
+            }) = config
+            else {
+                panic!("{config:?}");
+            };
+
+            assert_eq!(failed, path);
+            assert_eq!(
+                source.at.map(|(line, _)| line),
+                Some(at),
+                "{path}: {source}"
+            );
+            assert!(
+                !format!("{source} {source:?}").contains("FAKE-hunter2"),
+                "{source}"
+            );
+        }
+
+        let config = parse(&[("base.toml", ""), ("over.toml", "[accounts.a]\nport = 1\n")]);
+
+        let Err(LoadError::Parse { path: None, source }) = config else {
+            panic!("{config:?}");
+        };
+
+        assert_eq!(
+            source,
+            ParseError {
+                at: None,
+                message: String::from(
+                    "unknown field `port`, expected one of `dir`, `dirs`, `store`, `password`, `host`"
+                ),
+            }
+        );
+        assert_eq!(
+            source.to_string(),
+            "TOML parse error: unknown field `port`, expected one of `dir`, `dirs`, `store`, \
+             `password`, `host`"
+        );
     }
 }

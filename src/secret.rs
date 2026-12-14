@@ -303,12 +303,288 @@ fn expose<S: Serializer>(secret: &SecretString, serializer: S) -> Result<S::Ok, 
 
 #[cfg(test)]
 mod tests {
-    use alloc::format;
+    extern crate std;
 
-    use secrecy::ExposeSecret;
+    use core::{future::Future, pin::pin};
+    use std::thread;
+
+    use alloc::{
+        borrow::ToOwned,
+        format,
+        string::{String, ToString},
+        sync::Arc,
+        vec,
+        vec::Vec,
+    };
+
+    use io_free::{
+        buffer::ReadBuffer,
+        io::Io,
+        pump::{Pump, PumpState},
+        vocab,
+    };
+    use io_process::{ProcessCommand, ProcessExec, ProcessOutput};
+    use secrecy::{ExposeSecret, SecretString};
     use serde::{Deserialize, Serialize};
 
-    use crate::{command::CommandConfig, secret::Secret};
+    use crate::{
+        command::CommandConfig,
+        secret::{Secret, SecretError, SecretResolver},
+    };
+
+    vocab! {
+        Test, TestYield, TestOutput {
+            Exec(ProcessExec),
+        }
+    }
+
+    /// Runs `coroutine`, answering each program run with `exec`, and
+    /// returns its output with the commands it ran.
+    fn run<F: Future>(
+        coroutine: F,
+        mut exec: impl FnMut(&ProcessCommand) -> ProcessOutput,
+    ) -> (F::Output, Vec<ProcessCommand>) {
+        let coroutine = pin!(coroutine);
+        let mut pump = Pump::<Test, _, _>::new(coroutine, ReadBuffer::new(1, 1));
+        let mut runs = Vec::new();
+
+        let output = loop {
+            match pump.resume() {
+                PumpState::Yielded {
+                    request: TestYield::Exec(command),
+                    answer,
+                } => {
+                    answer.reply(TestOutput::Exec(exec(&command)));
+                    runs.push(command);
+                }
+                PumpState::Complete(output) => break output,
+            }
+        };
+
+        (output, runs)
+    }
+
+    fn io() -> Io<Test> {
+        Io::new()
+    }
+
+    fn shell(line: &str) -> CommandConfig {
+        CommandConfig::Shell(line.to_owned())
+    }
+
+    fn output(status: Option<i32>, stdout: &str, stderr: &str) -> ProcessOutput {
+        ProcessOutput {
+            status,
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    /// Answers each command from `outputs`, by its argv.
+    fn answers(
+        outputs: &[(CommandConfig, ProcessOutput)],
+    ) -> impl FnMut(&ProcessCommand) -> ProcessOutput {
+        move |command| {
+            let found = outputs.iter().find(|(cmd, _)| cmd.argv() == command.argv);
+            found.expect("a command of the test").1.clone()
+        }
+    }
+
+    fn no_program(_: &ProcessCommand) -> ProcessOutput {
+        unreachable!("no program to run")
+    }
+
+    #[test]
+    fn a_failed_helper_never_exposes_its_stdout() {
+        let locked = shell("pass show mail; printf locked >&2; exit 7");
+        let silent = shell("pass show mail; exit 7");
+        let killed = shell("pass show mail; kill $$");
+
+        let outputs = [
+            (
+                locked.clone(),
+                output(Some(7), "SECRET_MARKER\n", "locked\n"),
+            ),
+            (silent.clone(), output(Some(7), "SECRET_MARKER\n", "")),
+            (killed.clone(), output(None, "SECRET_MARKER\n", "")),
+        ];
+
+        let program = locked.argv()[0].clone();
+
+        for (command, expected) in [
+            (
+                locked,
+                "Secret command error: locked, run `pass show mail; printf locked >&2; exit 7` \
+                 yourself to see why"
+                    .to_owned(),
+            ),
+            (
+                silent,
+                format!(
+                    "Secret command error: {program} failed with exit status: 7, run `pass show \
+                     mail; exit 7` yourself to see why"
+                ),
+            ),
+            (
+                killed,
+                format!(
+                    "Secret command error: {program} ended by a signal, run `pass show mail; kill \
+                     $$` yourself to see why"
+                ),
+            ),
+        ] {
+            let secret = Secret::Command(command.clone());
+            let (value, _) = run(secret.resolve(io()), answers(&outputs));
+            let err = value.unwrap_err();
+
+            assert_eq!(err.to_string(), expected);
+            assert_eq!(err.command, command);
+            assert!(!format!("{err:?}").contains("SECRET_MARKER"));
+        }
+    }
+
+    #[test]
+    fn a_command_that_cannot_start_reports_why() {
+        let missing = CommandConfig::Argv {
+            program: String::from("pass-missing"),
+            args: Vec::new(),
+        };
+
+        let secret = Secret::Command(missing.clone());
+        let (value, _) = run(secret.resolve(io()), |_| {
+            output(None, "", "No such file or directory")
+        });
+
+        assert_eq!(
+            value.unwrap_err(),
+            SecretError {
+                command: missing,
+                reason: String::from("No such file or directory"),
+            }
+        );
+    }
+
+    #[test]
+    fn a_successful_helper_returns_its_first_line_and_reads_no_input() {
+        let command = shell("pass show mail");
+        let secret = Secret::Command(command.clone());
+
+        let (value, runs) = run(secret.resolve(io()), |_| {
+            output(Some(0), "FAKE4242\r\nsecond\n", "")
+        });
+
+        assert_eq!(value.unwrap().expose_secret(), "FAKE4242");
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].argv, command.argv());
+        assert!(runs[0].stdin.is_empty());
+    }
+
+    #[test]
+    fn a_literal_runs_nothing() {
+        let secret = Secret::Raw(SecretString::from(String::from("FAKE4242")));
+        let (value, runs) = run(secret.resolve(io()), no_program);
+
+        assert_eq!(value.unwrap().expose_secret(), "FAKE4242");
+        assert!(runs.is_empty());
+    }
+
+    /// The two shapes are two commands, whatever they run: the memo compares
+    /// what the configuration wrote.
+    #[cfg(unix)]
+    #[test]
+    fn a_resolver_runs_each_command_once() {
+        let first = shell("pass show first");
+        let second = shell("pass show second");
+        let argv = CommandConfig::Argv {
+            program: String::from("/bin/sh"),
+            args: vec![String::from("-c"), String::from("pass show first")],
+        };
+
+        let outputs = [
+            (first.clone(), output(Some(0), "one", "")),
+            (second.clone(), output(Some(0), "two", "")),
+        ];
+
+        let mut resolver = SecretResolver::new();
+        let mut runs = 0;
+
+        for (command, expected) in [
+            (&first, "one"),
+            (&second, "two"),
+            (&first, "one"),
+            (&argv, "one"),
+            (&argv, "one"),
+        ] {
+            let secret = Secret::Command(command.clone());
+            let (value, ran) = run(resolver.resolve(io(), &secret), answers(&outputs));
+            assert_eq!(value.unwrap().expose_secret(), expected);
+            runs += ran.len();
+        }
+
+        assert_eq!(runs, 3);
+    }
+
+    #[test]
+    fn a_failed_command_is_not_kept() {
+        let secret = Secret::Command(shell("pass show mail"));
+        let mut resolver = SecretResolver::new();
+
+        for _ in 0..2 {
+            let (value, runs) = run(resolver.resolve(io(), &secret), |_| {
+                output(Some(1), "", "locked")
+            });
+            assert!(value.is_err());
+            assert_eq!(runs.len(), 1);
+        }
+
+        assert!(resolver.get(&secret).is_none());
+    }
+
+    /// Filled before any session, the resolver answers every worker without
+    /// running anything.
+    #[test]
+    fn a_filled_resolver_is_shared_by_every_worker() {
+        let command = shell("pass show mail");
+        let secret = Secret::Command(command.clone());
+        let literal = Secret::Raw(SecretString::from(String::from("raw")));
+        let unknown = Secret::Command(shell("pass show other"));
+
+        let mut resolver = SecretResolver::new();
+        resolver.insert(command, SecretString::from(String::from("FAKE4242")));
+
+        let resolver = Arc::new(resolver);
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let resolver = Arc::clone(&resolver);
+                let (secret, literal, unknown) = (secret.clone(), literal.clone(), unknown.clone());
+
+                thread::spawn(move || {
+                    let value = resolver.get(&secret).unwrap();
+                    assert_eq!(value.expose_secret(), "FAKE4242");
+                    assert_eq!(resolver.get(&literal).unwrap().expose_secret(), "raw");
+                    assert!(resolver.get(&unknown).is_none());
+                })
+            })
+            .collect();
+
+        for worker in workers {
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_value_handed_to_the_resolver_runs_nothing() {
+        let command = shell("exit 1");
+        let mut resolver = SecretResolver::new();
+        let secret = Secret::Command(command.clone());
+        assert!(resolver.get(&secret).is_none());
+
+        resolver.insert(command, SecretString::from(String::from("FAKE4242")));
+
+        let (value, runs) = run(resolver.resolve(io(), &secret), no_program);
+        assert_eq!(value.unwrap().expose_secret(), "FAKE4242");
+        assert!(runs.is_empty());
+    }
 
     #[derive(Debug, Deserialize, Serialize)]
     struct Account {

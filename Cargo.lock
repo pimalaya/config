@@ -93,6 +93,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "io-env-std"
+version = "0.1.0"
+source = "git+https://github.com/pimalaya/io-env-std?branch=master#cbe8ee183e7cdc49c5a9bd7070c851781c6ae3f3"
+dependencies = [
+ "io-env",
+ "io-free",
+ "log",
+]
+
+[[package]]
 name = "io-free"
 version = "0.1.0"
 source = "git+https://github.com/pimalaya/io-free?branch=master#0492a3abdaec6061af9433c20178429fd9d0c25c"
@@ -169,6 +179,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "io-process-std"
+version = "0.1.0"
+source = "git+https://github.com/pimalaya/io-process-std?branch=master#2971f513173f91e4b7e080c9cf9e6d1a84e70f62"
+dependencies = [
+ "io-free",
+ "io-process",
+ "log",
+]
+
+[[package]]
 name = "io-socks"
 version = "0.1.0"
 source = "git+https://github.com/pimalaya/io-socks?branch=master#98819fafb5fd72abc26d23e250cc3a3536fcc84d"
@@ -217,12 +237,14 @@ name = "pimalaya-config"
 version = "0.6.0"
 dependencies = [
  "io-env",
+ "io-env-std",
  "io-free",
  "io-fs",
  "io-fs-std",
  "io-net-std",
  "io-notify",
  "io-process",
+ "io-process-std",
  "log",
  "secrecy",
  "serde",

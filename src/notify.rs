@@ -374,11 +374,120 @@ fn push_value(out: &mut String, value: &str) {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{format, string::String};
+    use core::{future::Future, pin::pin};
 
+    use alloc::{format, string::String, vec::Vec};
+
+    use io_free::{
+        buffer::ReadBuffer,
+        io::Io,
+        pump::{Pump, PumpState},
+        vocab,
+    };
+    use io_notify::{NotifySend, NotifySendError, NotifySendParams};
     use serde::{Deserialize, Serialize};
 
     use crate::notify::{Notification, NotificationTemplate, NotificationTemplateError};
+
+    vocab! {
+        Test, TestYield, TestOutput {
+            Send(NotifySend),
+        }
+    }
+
+    /// Runs `coroutine`, answering each notification with `reply`, and
+    /// returns its output with the notifications it sent.
+    fn run<F: Future>(
+        coroutine: F,
+        mut reply: impl FnMut() -> Result<(), NotifySendError>,
+    ) -> (F::Output, Vec<NotifySendParams>) {
+        let coroutine = pin!(coroutine);
+        let mut pump = Pump::<Test, _, _>::new(coroutine, ReadBuffer::new(1, 1));
+        let mut sent = Vec::new();
+
+        let output = loop {
+            match pump.resume() {
+                PumpState::Yielded {
+                    request: TestYield::Send(params),
+                    answer,
+                } => {
+                    answer.reply(TestOutput::Send(reply()));
+                    sent.push(params);
+                }
+                PumpState::Complete(output) => break output,
+            }
+        };
+
+        (output, sent)
+    }
+
+    #[test]
+    fn a_rendered_template_is_sent_as_one_notification() {
+        let template =
+            NotificationTemplate::new("New mail from $sender", "${subject:-none}").unwrap();
+        let notification = template
+            .render(|name| {
+                (name == "sender")
+                    .then(|| String::from("Alice"))
+                    .or(Some(String::new()))
+            })
+            .unwrap();
+
+        let (output, sent) = run(notification.send(Io::<Test>::new()), || Ok(()));
+
+        assert!(output.is_ok());
+        assert_eq!(
+            sent,
+            [NotifySendParams {
+                summary: String::from("New mail from Alice"),
+                body: String::from("none"),
+                sound_name: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn no_notification_service_is_the_hosts_answer() {
+        let notification = Notification {
+            summary: String::from("Comodoro"),
+            body: String::new(),
+            sound_name: None,
+        };
+
+        let (output, sent) = run(notification.send(Io::<Test>::new()), || {
+            Err(NotifySendError::Unavailable)
+        });
+
+        assert!(
+            matches!(output, Err(NotifySendError::Unavailable)),
+            "{output:?}"
+        );
+        assert_eq!(sent.len(), 1);
+    }
+
+    /// The sound an alarm asks is sent with the rest.
+    #[test]
+    fn a_sound_name_is_sent_with_the_notification() {
+        let template = NotificationTemplate::new("Alarm", "$summary").unwrap();
+        let mut notification = template
+            .render(|name| (name == "summary").then(|| String::from("Standup")))
+            .unwrap();
+
+        assert_eq!(notification.sound_name, None);
+        notification.sound_name = Some(String::from("alarm-clock-elapsed"));
+
+        let (output, sent) = run(notification.send(Io::<Test>::new()), || Ok(()));
+
+        assert!(output.is_ok());
+        assert_eq!(
+            sent,
+            [NotifySendParams {
+                summary: String::from("Alarm"),
+                body: String::from("Standup"),
+                sound_name: Some(String::from("alarm-clock-elapsed")),
+            }]
+        );
+    }
 
     #[derive(Debug, Deserialize, Serialize)]
     struct TemplateHook {
