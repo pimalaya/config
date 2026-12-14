@@ -87,7 +87,7 @@ dependencies = [
 [[package]]
 name = "io-env"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-env?branch=master#c4ce1cf6ad784e44c9768be105efbe3c96eb676d"
+source = "git+https://github.com/pimalaya/io-env?branch=master#c897d2d41dfcccd1bfeb8dfd5e7f7f488281d88d"
 dependencies = [
  "io-free",
 ]
@@ -95,12 +95,12 @@ dependencies = [
 [[package]]
 name = "io-free"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-free?branch=master#7a2e402a7fb061aa4d5c6fe41de114f6428fc1e4"
+source = "git+https://github.com/pimalaya/io-free?branch=master#0492a3abdaec6061af9433c20178429fd9d0c25c"
 
 [[package]]
 name = "io-fs"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-fs?branch=master#62e073f6cd772ee7f61fb09828a9cfd43d451e22"
+source = "git+https://github.com/pimalaya/io-fs?branch=master#4fc8fb2c280387ffc8ac1200f156ea664e6a8c41"
 dependencies = [
  "io-free",
 ]
@@ -108,7 +108,7 @@ dependencies = [
 [[package]]
 name = "io-fs-std"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-fs-std?branch=master#9cb244b9cbf02b97d14b1b481a9aac84edaf6f9a"
+source = "git+https://github.com/pimalaya/io-fs-std?branch=master#e678e6e5963d61741ac46438ca172adae9c8667a"
 dependencies = [
  "io-free",
  "io-fs",
@@ -119,7 +119,7 @@ dependencies = [
 [[package]]
 name = "io-http"
 version = "0.9.0"
-source = "git+https://github.com/pimalaya/io-http?branch=coroutine-v2#37ff4807c0b8ad3ca8257e44aced0c2a18f816df"
+source = "git+https://github.com/pimalaya/io-http?branch=coroutine-v2#e5c8c4b2f2cc9f3c6acbab84ef9196a80c0dd30e"
 dependencies = [
  "base64-codec",
  "httparse",
@@ -132,7 +132,7 @@ dependencies = [
 [[package]]
 name = "io-net"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-net?branch=master#478f0348fdca4d44699015c83bf4549cf0183a31"
+source = "git+https://github.com/pimalaya/io-net?branch=master#7bfcac217ba2ddf96f190b995a6935c42bb0e587"
 dependencies = [
  "io-free",
 ]
@@ -140,7 +140,7 @@ dependencies = [
 [[package]]
 name = "io-net-std"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-net-std?branch=master#66b08778cde56dfc64bfe28a7fa702ed28b1959d"
+source = "git+https://github.com/pimalaya/io-net-std?branch=master#9b396145b1b217a6c4c72f3017f27f3cb1ef9785"
 dependencies = [
  "io-env",
  "io-free",
@@ -155,7 +155,7 @@ dependencies = [
 [[package]]
 name = "io-notify"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-notify?branch=master#992111736ab15fb12ea5d4f66c755906423e3313"
+source = "git+https://github.com/pimalaya/io-notify?branch=master#06198e14cf521ea8c7da2d706b8dc7e87b4c7f29"
 dependencies = [
  "io-free",
 ]
@@ -163,7 +163,7 @@ dependencies = [
 [[package]]
 name = "io-process"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-process?branch=master#f936fab828e9bd9156ed914dda35f5fbd03a98a4"
+source = "git+https://github.com/pimalaya/io-process?branch=master#b34323a7a04a4999c14ea762f153456e6f00111d"
 dependencies = [
  "io-free",
 ]
@@ -171,7 +171,7 @@ dependencies = [
 [[package]]
 name = "io-socks"
 version = "0.1.0"
-source = "git+https://github.com/pimalaya/io-socks?branch=master#144c615b09031f7a8d2d06c2bcc9791801a8559f"
+source = "git+https://github.com/pimalaya/io-socks?branch=master#98819fafb5fd72abc26d23e250cc3a3536fcc84d"
 dependencies = [
  "io-free",
  "io-net",
