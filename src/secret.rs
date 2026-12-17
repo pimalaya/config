@@ -197,6 +197,15 @@ impl SecretResolver {
     pub fn insert(&mut self, command: CommandConfig, value: SecretString) {
         self.resolved.insert(command, value);
     }
+
+    /// Drops the value of `secret`, a server having refused it, so that
+    /// the next resolution runs its command again; a literal keeps its
+    /// value.
+    pub fn forget(&mut self, secret: &Secret) {
+        if let Secret::Command(command) = secret {
+            self.resolved.remove(command);
+        }
+    }
 }
 
 /// Visits a [`Secret`], refusing anything but a table with [`BARE`].
@@ -584,6 +593,32 @@ mod tests {
         let (value, runs) = run(resolver.resolve(io(), &secret), no_program);
         assert_eq!(value.unwrap().expose_secret(), "FAKE4242");
         assert!(runs.is_empty());
+    }
+
+    /// A forgotten command runs again on its next resolution, a literal
+    /// answering itself still.
+    #[test]
+    fn a_forgotten_command_runs_again() {
+        let secret = Secret::Command(shell("pass show mail"));
+        let literal = Secret::Raw(SecretString::from(String::from("raw")));
+        let mut resolver = SecretResolver::new();
+        let mut runs = 0;
+
+        for forget in [false, true, false] {
+            if forget {
+                resolver.forget(&secret);
+                resolver.forget(&literal);
+                assert!(resolver.get(&secret).is_none());
+            }
+            let (value, ran) = run(resolver.resolve(io(), &secret), |_| {
+                output(Some(0), "FAKE4242", "")
+            });
+            assert_eq!(value.unwrap().expose_secret(), "FAKE4242");
+            runs += ran.len();
+        }
+
+        assert_eq!(runs, 2);
+        assert_eq!(resolver.get(&literal).unwrap().expose_secret(), "raw");
     }
 
     #[derive(Debug, Deserialize, Serialize)]

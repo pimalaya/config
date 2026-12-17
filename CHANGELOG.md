@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
+- Added `secret::SecretResolver::forget`, which drops the value of a command a server refused, so that its next resolution runs it again; a literal keeps its value.
+
 - Added to the toml spec the keys of the TLS table every binary repeats: `tls.provider`, `tls.rustls.crypto`, `tls.cert`, `tls.client.cert`, `tls.client.key`, the account's `tls` inherited field by field by each `<backend>.tls`, an unknown key refused by serde alone.
 
 - Added `command::CommandConfig::argv`, the program then its arguments a command runs, the platform shell and its flag first for a shell line.
