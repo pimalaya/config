@@ -6,7 +6,7 @@
 //! The configuration layer shared by the Pimalaya applications, I/O-free:
 //! what needs the system (reading a file, an environment variable, running
 //! a secret command, showing a notification) is a request of an
-//! [io-free](https://github.com/pimalaya/io-free) coroutine, answered by
+//! [io-free](https://github.com/io-free/io-free) coroutine, answered by
 //! the application's catalogue (`app!`). Published for internal Pimalaya
 //! usage: the API follows the needs of its consumers and may change
 //! without notice.
