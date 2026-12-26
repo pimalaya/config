@@ -5,7 +5,15 @@
 //! need. [`variants`] answers what a user may write from it, for a test
 //! to parse each with the app's own configuration type.
 
-use std::ops::Range;
+use core::ops::Range;
+
+use alloc::{
+    borrow::ToOwned,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// A sample configuration with part of its commented code uncommented.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -170,6 +178,8 @@ fn swap(lines: &[&str], uncommented: &[(usize, String)]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::{borrow::ToOwned, vec::Vec};
+
     use toml::Table;
 
     use crate::sample::{Variant, variants};

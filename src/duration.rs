@@ -1,5 +1,5 @@
 //! A duration as a configuration writes it, and the serde adapter for
-//! [`std::time::Duration`].
+//! [`core::time::Duration`].
 //!
 //! Two TOML shapes are accepted:
 //!
@@ -15,7 +15,9 @@
 
 pub mod option;
 
-use std::{fmt, time::Duration};
+use core::{fmt, time::Duration};
+
+use alloc::{format, string::String};
 
 use serde::{
     Deserializer, Serializer,
@@ -127,7 +129,13 @@ fn parse(raw: &str) -> Result<Duration, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use core::time::Duration;
+
+    use alloc::{
+        borrow::ToOwned,
+        format,
+        string::{String, ToString},
+    };
 
     use serde::{Deserialize, Serialize};
 
